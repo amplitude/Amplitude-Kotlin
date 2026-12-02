@@ -1,5 +1,6 @@
 package com.amplitude.core.utilities
 
+import com.amplitude.common.Logger
 import com.amplitude.common.jvm.ConsoleLogger
 import com.amplitude.core.Configuration
 import com.amplitude.id.utilities.PropertiesFile
@@ -27,6 +28,8 @@ private const val STORAGE_KEY = Configuration.DEFAULT_INSTANCE
 
 /** Enough flush cycles to show growth is unbounded rather than a one-off. */
 private const val READ_CYCLES = 10
+
+private const val SENSITIVE_MARKER = "sensitive-user-id-42"
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventsFileManagerTest {
@@ -836,6 +839,77 @@ class EventsFileManagerTest {
 
         private fun malformedEventsIn(diagnostics: String?): JSONArray =
             JSONObject(diagnostics ?: "{}").optJSONArray("malformed_events") ?: JSONArray()
+    }
+
+    @Nested
+    inner class PayloadLogging {
+        private val recordingLogger = RecordingLogger()
+        private val manager: EventsFileManager by lazy {
+            EventsFileManager(tempDir, STORAGE_KEY, propertiesFile, recordingLogger, testDiagnostics)
+        }
+
+        @Test
+        fun `should not log the payload of a malformed event`() =
+            runBlocking {
+                File(tempDir, "$STORAGE_KEY-0").writeText(
+                    createEvent("test1") + EventsFileManager.DELIMITER +
+                        "{\"user_id\":\"$SENSITIVE_MARKER\"" + EventsFileManager.DELIMITER,
+                )
+
+                manager.getEventString(manager.read().single())
+
+                assertPayloadNotLogged()
+            }
+
+        @Test
+        fun `should not log the payload of a malformed legacy file`() =
+            runBlocking {
+                // Constructing the manager first completes the (empty) migration, so the legacy
+                // file is only parsed when its events are read for upload.
+                manager.read()
+                File(tempDir, "$STORAGE_KEY-0").writeText("[{\"user_id\":\"$SENSITIVE_MARKER\"")
+
+                manager.getEventString(manager.read().single())
+
+                assertPayloadNotLogged()
+            }
+
+        @Test
+        fun `should not log the payload of a malformed legacy file during migration`() {
+            File(tempDir, "$STORAGE_KEY-0").writeText("[{\"user_id\":\"$SENSITIVE_MARKER\"")
+
+            manager.read()
+
+            assertPayloadNotLogged()
+        }
+
+        private fun assertPayloadNotLogged() {
+            assertTrue(recordingLogger.messages.isNotEmpty(), "expected the parse failure to be logged")
+            recordingLogger.messages.forEach { message ->
+                assertFalse(SENSITIVE_MARKER in message, "log leaked event payload: $message")
+            }
+        }
+    }
+
+    private class RecordingLogger : Logger {
+        val messages = mutableListOf<String>()
+        override var logMode: Logger.LogMode = Logger.LogMode.DEBUG
+
+        override fun debug(message: String) {
+            messages += message
+        }
+
+        override fun error(message: String) {
+            messages += message
+        }
+
+        override fun info(message: String) {
+            messages += message
+        }
+
+        override fun warn(message: String) {
+            messages += message
+        }
     }
 
     private fun createEarlierVersionEventFiles() {
