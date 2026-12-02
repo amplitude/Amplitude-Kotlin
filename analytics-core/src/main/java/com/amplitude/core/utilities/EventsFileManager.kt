@@ -260,7 +260,7 @@ public class EventsFileManager(
                 JSONObject(eventString)
             } catch (e: JSONException) {
                 diagnostics.addMalformedEvent(eventString)
-                logger.error("Failed to parse event: $eventString, error: $e")
+                logger.error("Failed to parse event (${eventString.length} chars): ${e.javaClass.simpleName}")
                 return
             }
         if (events.length > 1) {
@@ -283,7 +283,10 @@ public class EventsFileManager(
             jsonArray.toString()
         } catch (e: JSONException) {
             diagnostics.addMalformedEvent(normalizedContent)
-            logger.error("Failed to parse events: $normalizedContent, dropping file: $filePath, error: $e")
+            logger.error(
+                "Failed to parse events (${normalizedContent.length} chars), dropping file: $filePath, " +
+                    "error: ${e.javaClass.simpleName}",
+            )
             this.remove(filePath)
             normalizedContent
         }
@@ -451,7 +454,8 @@ public class EventsFileManager(
                     }.onFailure { e ->
                         if (e is JSONException) {
                             logger.error(
-                                "Failed to parse events: $normalizedContent, dropping file: ${it.path}, error: $e",
+                                "Failed to parse events (${normalizedContent.length} chars), dropping file: ${it.path}, " +
+                                    "error: ${e.javaClass.simpleName}",
                             )
                             this.remove(it.path)
                         } else {
