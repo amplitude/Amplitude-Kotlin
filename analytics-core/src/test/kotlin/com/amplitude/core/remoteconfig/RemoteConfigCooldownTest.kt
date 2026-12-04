@@ -21,11 +21,14 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import kotlin.coroutines.CoroutineContext
@@ -36,6 +39,7 @@ class RemoteConfigCooldownTest {
     lateinit var directory: File
 
     private var now = 2_000_000L
+    private var inForeground: Boolean? = true
     private val time = mockk<Time> { every { nowMillis() } answers { now } }
     private val logger = mockk<Logger>(relaxed = true)
     private val http = mockk<HttpClient>()
@@ -49,14 +53,27 @@ class RemoteConfigCooldownTest {
     @Nested
     inner class PersistedSuccess {
         @ParameterizedTest
-        @ValueSource(booleans = [false, true])
-        fun `should reuse a persisted success on startup until the original cooldown expires`(waitForRemote: Boolean) =
+        @CsvSource(
+            "true, false",
+            "true, true",
+            "false, false",
+            "false, true",
+            "unknown, false",
+            "unknown, true",
+            nullValues = ["unknown"],
+        )
+        fun `should reuse a persisted success on startup until the original cooldown expires`(
+            foreground: Boolean?,
+            waitForRemote: Boolean,
+        ) =
             runTest {
                 val timestamp = now
                 client(this, fileStorage()).deliveries()
                 advanceUntilIdle()
 
-                now += 15 * 60 * 1_000L - 1
+                inForeground = foreground
+                val cooldown = if (foreground == false) 12 * 60 * 60 * 1_000L else 15 * 60 * 1_000L
+                now += cooldown - 1
                 // Both the client and storage are new: only the on-disk cache can answer.
                 val restarted = client(this, fileStorage())
                 val deliveries = restarted.deliveries(mode(waitForRemote))
@@ -66,7 +83,7 @@ class RemoteConfigCooldownTest {
                 verify(exactly = 1) { http.request(any()) }
                 assertEquals(Triple(mapOf("enabled" to true), Source.CACHE, timestamp), deliveries.single())
 
-                // Cache reuse must not restart the 15-minute window.
+                // Cache reuse must not restart the cooldown.
                 now += 1
                 repeat(3) { restarted.updateConfigs() }
                 advanceUntilIdle()
@@ -184,6 +201,62 @@ class RemoteConfigCooldownTest {
             }
     }
 
+    @Test
+    fun `should refresh once the app returns to the foreground after the foreground cooldown`() =
+        runTest {
+            val storage = TestStorage(CachedRemoteConfig("{}", now))
+            val storageDispatcher = QueuedDispatcher()
+            val client = client(this, storage, storageDispatcher)
+            storageDispatcher.runAll()
+            now += 60 * 60 * 1_000L
+
+            client.updateConfigs()
+            runCurrent() // The refresh is waiting for storage.
+            inForeground = false
+            storageDispatcher.runAll()
+            runCurrent()
+            verify(exactly = 0) { http.request(any()) }
+
+            inForeground = true
+            client.updateConfigs()
+            runCurrent()
+            storageDispatcher.runAll() // Read the persisted timestamp.
+            runCurrent()
+            storageDispatcher.runAll() // Persist the new success.
+            runCurrent()
+            verify(exactly = 1) { http.request(any()) }
+        }
+
+    @Test
+    fun `should throttle when the app backgrounds while a refresh waits for the fetch lock`() =
+        runTest {
+            val client = client(this, TestStorage(CachedRemoteConfig("{}", now)))
+            advanceUntilIdle()
+            now += 60 * 60 * 1_000L
+
+            val fetchLock = client.javaClass.getDeclaredField("fetchLock").apply { isAccessible = true }.get(client)
+            val refreshThread = Thread { testScheduler.runCurrent() }.apply { isDaemon = true }
+
+            fun waitingForFetchLock(): Boolean =
+                refreshThread.state == Thread.State.BLOCKED &&
+                    refreshThread.stackTrace.any { it.methodName == "startOrJoinFetch" }
+
+            synchronized(fetchLock) {
+                client.updateConfigs()
+                refreshThread.start()
+                val deadline = System.nanoTime() + 5_000_000_000L
+                while (refreshThread.isAlive && System.nanoTime() < deadline && !waitingForFetchLock()) {
+                    Thread.yield()
+                }
+                assertTrue(waitingForFetchLock(), "Refresh should reach the fetch lock")
+                inForeground = false
+            }
+
+            refreshThread.join(5_000)
+            assertFalse(refreshThread.isAlive, "Refresh should finish after the lock is released")
+            verify(exactly = 0) { http.request(any()) }
+        }
+
     private fun fileStorage(): RemoteConfigStorage = FileRemoteConfigStorage(directory, "test-key", "test-instance", logger)
 
     private fun mode(waitForRemote: Boolean): DeliveryMode =
@@ -203,6 +276,7 @@ class RemoteConfigCooldownTest {
         httpClient = http,
         logger = logger,
         time = time,
+        appVisibilityProvider = { inForeground },
     )
 
     private fun RemoteConfigClient.deliveries(

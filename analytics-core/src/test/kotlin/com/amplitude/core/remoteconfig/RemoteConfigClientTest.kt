@@ -1254,7 +1254,7 @@ class RemoteConfigClientTest {
     fun `rate-limit timestamp read failure - handled gracefully without leaking`() =
         runTest {
             // Storage where the cache blob is absent (no CACHE delivery) and the
-            // timestamp read used by shouldRateLimit() throws. The refresh must
+            // persisted timestamp read throws. The refresh must
             // swallow that error, fall through to the fetch, and not crash.
             val rateLimitFailingStorage =
                 object : Storage {
@@ -1296,7 +1296,7 @@ class RemoteConfigClientTest {
                     coroutineScope = testScope,
                     networkIODispatcher = testDispatcher,
                     storageIODispatcher = testDispatcher,
-                    storage = rateLimitFailingStorage,
+                    remoteConfigStorage = StorageBackedRemoteConfigStorage(rateLimitFailingStorage),
                     httpClient =
                         mockk<HttpClient>().apply {
                             every { request(any()) } returns
@@ -1308,6 +1308,7 @@ class RemoteConfigClientTest {
                                 )
                         },
                     logger = logger,
+                    time = time,
                 )
 
             val callbacks = mutableListOf<Pair<ConfigMap?, Source>>()
@@ -1316,22 +1317,16 @@ class RemoteConfigClientTest {
             }
             testDispatcher.scheduler.advanceUntilIdle()
 
-            // An explicit refresh hits the throwing timestamp read in shouldRateLimit.
+            // Expire the initial success before refreshing with a failed timestamp read.
+            now += 15 * 60 * 1_000L
             client.updateConfigs()
             testDispatcher.scheduler.advanceUntilIdle()
 
-            // No crash; subscriber received REMOTE callbacks (null config = empty fetch),
-            // and the rate-limit read failure was logged rather than leaked.
-            assertTrue(callbacks.isNotEmpty(), "Subscriber should be notified")
+            assertEquals(2, callbacks.size, "Subscriber should receive both the initial fetch and the refresh")
             assertTrue(
                 callbacks.all { it.first == null && it.second == Source.REMOTE },
                 "All deliveries are null REMOTE from the empty fetch, got: $callbacks",
             )
-            verify {
-                logger.error(
-                    match<String> { it.contains("Failed to read rate-limit timestamp") },
-                )
-            }
         }
 
     @Test

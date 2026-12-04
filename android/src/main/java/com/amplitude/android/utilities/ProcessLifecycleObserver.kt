@@ -76,4 +76,12 @@ internal class ProcessLifecycleObserver(
             }
         }
     }
+
+    companion object {
+        val currentVisibility: Boolean?
+            get() {
+                val state = ProcessLifecycleOwner.get().lifecycle.currentStateFlow.value
+                return if (state == Lifecycle.State.INITIALIZED) null else state.isAtLeast(Lifecycle.State.STARTED)
+            }
+    }
 }

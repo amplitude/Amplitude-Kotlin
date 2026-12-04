@@ -19,6 +19,7 @@ import com.amplitude.android.plugins.AndroidNetworkConnectivityCheckerPlugin
 import com.amplitude.android.plugins.OptionalClasspathPlugins
 import com.amplitude.android.storage.AndroidStorageContextV3
 import com.amplitude.android.utilities.ActivityLifecycleObserver
+import com.amplitude.android.utilities.ProcessLifecycleObserver
 import com.amplitude.android.utilities.runCatchingCancellable
 import com.amplitude.core.RestrictedAmplitudeFeature
 import com.amplitude.core.State
@@ -89,6 +90,12 @@ public open class Amplitude internal constructor(
 
     internal val application: Application
         get() = (configuration as Configuration).context as Application
+
+    @RestrictedAmplitudeFeature
+    @Volatile
+    final override var isAppInForeground: Boolean? = null
+        get() = field ?: ProcessLifecycleObserver.currentVisibility
+        private set
 
     /**
      * Init-order trap: [CoreAmplitude]'s `init` calls [build] before this class's field
@@ -263,11 +270,16 @@ public open class Amplitude internal constructor(
 
     @GuardedAmplitudeFeature
     public fun onEnterForeground(timestamp: Long) {
+        isAppInForeground = true
         (timeline as Timeline).onEnterForeground(timestamp)
+        if (isActive) {
+            remoteConfigClient.updateConfigs()
+        }
     }
 
     @GuardedAmplitudeFeature
     public fun onExitForeground(timestamp: Long) {
+        isAppInForeground = false
         (timeline as Timeline).onExitForeground(timestamp)
     }
 
