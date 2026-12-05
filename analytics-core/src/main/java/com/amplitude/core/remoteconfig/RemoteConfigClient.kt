@@ -148,6 +148,7 @@ internal class RemoteConfigClientImpl(
     private val logger: Logger,
     private val maxRetryDelayMillis: Long = DEFAULT_MAX_RETRY_DELAY_MS,
     private val time: Time = Time(),
+    private val appVisibilityProvider: AppVisibilityProvider? = null,
 ) : RemoteConfigClient {
     /** Wraps the analytics event [storage], keeping the existing on-disk keys. */
     constructor(
@@ -159,6 +160,7 @@ internal class RemoteConfigClientImpl(
         storage: Storage,
         httpClient: HttpClient,
         logger: Logger,
+        appVisibilityProvider: AppVisibilityProvider? = null,
     ) : this(
         apiKey,
         serverZone,
@@ -168,6 +170,7 @@ internal class RemoteConfigClientImpl(
         StorageBackedRemoteConfigStorage(storage),
         httpClient,
         logger,
+        appVisibilityProvider = appVisibilityProvider,
     )
 
     /**
@@ -182,7 +185,8 @@ internal class RemoteConfigClientImpl(
         private const val US_REMOTE_CONFIG_URL = "https://sr-client-cfg.amplitude.com"
         private const val EU_REMOTE_CONFIG_URL = "https://sr-client-cfg.eu.amplitude.com"
         private const val CONFIG_GROUP = "android"
-        private const val MIN_FETCH_INTERVAL_MS: Long = 15 * 60 * 1_000L
+        private const val FOREGROUND_FETCH_INTERVAL_MS: Long = 15 * 60 * 1_000L
+        private const val BACKGROUND_FETCH_INTERVAL_MS: Long = 12 * 60 * 60 * 1_000L
         private const val DEFAULT_MAX_RETRY_DELAY_MS: Long = 8_000L
         private const val HTTP_TOO_MANY_REQUESTS = 429
 
@@ -452,12 +456,15 @@ internal class RemoteConfigClientImpl(
      */
     override fun updateConfigs() {
         coroutineScope.launch(networkIODispatcher) {
-            if (shouldRateLimit()) {
-                logger.debug("RemoteConfig update skipped: within 15-minute window")
-                return@launch
-            }
-            if (startOrJoinFetch() == null) {
-                logger.debug("RemoteConfig update skipped: within 15-minute window")
+            val persistedTimestamp =
+                runCatchingCancellable {
+                    withContext(storageIODispatcher) { remoteConfigStorage.read()?.timestamp }
+                }.getOrElse { error ->
+                    logger.error("Failed to read rate-limit timestamp: ${error.message}")
+                    null
+                }
+            if (startOrJoinFetch(persistedTimestamp) == null) {
+                logger.debug("RemoteConfig update skipped due to rate limit")
             }
         }
     }
@@ -509,11 +516,11 @@ internal class RemoteConfigClientImpl(
     }
 
     /** Joins a fetch or starts a refresh unless a successful fetch is still fresh. */
-    private fun startOrJoinFetch(): Deferred<FetchOutcome>? {
+    private fun startOrJoinFetch(persistedTimestamp: Long?): Deferred<FetchOutcome>? {
         synchronized(fetchLock) {
             inFlightFetch?.let { if (it.isActive) return it }
-            // A fetch may have succeeded after the storage check, even if its cache write failed.
-            lastSuccess?.let { if (isFresh(it.timestamp)) return null }
+            val lastTs = maxOrNull(lastSuccess?.timestamp, persistedTimestamp) ?: 0L
+            if (isFresh(lastTs)) return null
             return startFetchLocked()
         }
     }
@@ -598,22 +605,15 @@ internal class RemoteConfigClientImpl(
         return FetchOutcome.Success(blob, timestamp, fetchId)
     }
 
-    private fun isFresh(timestamp: Long): Boolean {
-        return timestamp > 0L && abs(time.nowMillis() - timestamp) < MIN_FETCH_INTERVAL_MS
+    private fun isFresh(timestamp: Long, interval: Long = fetchIntervalMillis()): Boolean {
+        return timestamp > 0L && abs(time.nowMillis() - timestamp) < interval
     }
 
-    private suspend fun shouldRateLimit(): Boolean {
-        return runCatchingCancellable {
-            val lastTs = withContext(storageIODispatcher) { remoteConfigStorage.read()?.timestamp } ?: 0L
-            if (lastTs <= 0L) return@runCatchingCancellable false
-            isFresh(lastTs)
-        }.getOrElse { e ->
-            // Don't let a storage read failure leak out of the refresh coroutine or
-            // wedge the rate limiter — fall through and let the fetch proceed.
-            logger.error("Failed to read rate-limit timestamp: ${e.message}")
-            false
+    private fun fetchIntervalMillis(): Long =
+        when (appVisibilityProvider?.isAppInForeground()) {
+            false -> BACKGROUND_FETCH_INTERVAL_MS
+            else -> FOREGROUND_FETCH_INTERVAL_MS
         }
-    }
 
     /**
      * Retrieve stored configuration data for a specific dot-path key.
@@ -911,4 +911,8 @@ public fun ConfigMap.getStringList(
     default: List<String> = emptyList(),
 ): List<String> {
     return (this[key] as? List<*>)?.mapNotNull { it as? String } ?: default
+}
+
+private fun maxOrNull(vararg values: Long?): Long? {
+    return values.filterNotNull().maxOfOrNull { it }
 }

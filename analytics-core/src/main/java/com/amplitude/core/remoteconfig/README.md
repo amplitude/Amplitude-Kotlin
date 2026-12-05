@@ -44,9 +44,11 @@ iOS (`AmplitudeCore-Swift`) and Web clients so behavior is consistent across SDK
   `updateConfigs()` — delivers the latest config to **all** current subscribers
   (de-duplicated per subscriber by `fetchId`). Failures are never fanned out, so
   subscribers keep their last valid config. Subscriptions and `updateConfigs()`
-  honor a 15-minute cooldown after a successful fetch. New clients reuse valid,
-  fresh persisted config, including after a process restart, and report `CACHE`
-  with the original fetch timestamp. Reusing config does not extend the cooldown.
+  honor a **12-hour cooldown** while the Android app is in the background and
+  a **15-minute cooldown** otherwise. Foreground entry requests a refresh.
+  New clients reuse valid, fresh persisted config, including after a process
+  restart, and report `CACHE` with the original fetch timestamp. Reusing config
+  does not extend the cooldown.
   An in-memory success also enforces the cooldown when persistence fails.
   Failed fetches do not start a new cooldown.
 

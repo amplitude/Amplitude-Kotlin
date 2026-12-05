@@ -20,6 +20,7 @@ import com.amplitude.core.platform.UniversalPlugin
 import com.amplitude.core.platform.plugins.AmplitudeDestination
 import com.amplitude.core.platform.plugins.ContextPlugin
 import com.amplitude.core.platform.plugins.GetAmpliExtrasPlugin
+import com.amplitude.core.remoteconfig.AppVisibilityProvider
 import com.amplitude.core.remoteconfig.RemoteConfigClient
 import com.amplitude.core.remoteconfig.RemoteConfigClientImpl
 import com.amplitude.core.utilities.AnalyticsEventReceiver
@@ -115,6 +116,7 @@ public open class Amplitude(
             storage = storage,
             httpClient = HttpClient(configuration, logger),
             logger = logger,
+            appVisibilityProvider = AppVisibilityProvider { isAppInForeground },
         )
     }
 
@@ -224,6 +226,10 @@ public open class Amplitude(
         add(GetAmpliExtrasPlugin())
         add(AmplitudeDestination())
     }
+
+    /** Returns the current host visibility, or null if unknown. Must be safe to read off the main thread. */
+    @RestrictedAmplitudeFeature
+    public open val isAppInForeground: Boolean? = null
 
     protected open fun diagnosticsContextProvider(): DiagnosticsContextProvider? {
         return null
