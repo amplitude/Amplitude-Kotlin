@@ -23,18 +23,24 @@ import com.amplitude.android.utilities.ProcessLifecycleObserver
 import com.amplitude.android.utilities.Time
 import com.amplitude.android.utilities.createFakeAmplitude
 import com.amplitude.android.utilities.getVersionCode
+import com.amplitude.core.RestrictedAmplitudeFeature
 import com.amplitude.core.State
 import com.amplitude.core.Storage
+import com.amplitude.core.diagnostics.DiagnosticsClient
 import com.amplitude.core.events.BaseEvent
 import com.amplitude.core.events.EventOptions
 import com.amplitude.core.platform.Plugin
 import com.amplitude.core.platform.plugins.AmplitudeDestination
+import com.amplitude.core.remoteconfig.RemoteConfigClient
 import com.amplitude.core.utilities.InMemoryStorage
 import com.amplitude.core.utilities.InMemoryStorageProvider
 import com.amplitude.id.IMIdentityStorageProvider
 import com.amplitude.id.IdentityConfiguration
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancel
@@ -246,6 +252,51 @@ class ProcessLifecycleTest {
             assertEquals(2_000L, amplitude.sessionId)
             assertTrue(events.events.drop(1).all { it.sessionId == 2_000L })
             assertEquals("previous-build", events.events[2].eventProperties?.get(EventProperties.PREVIOUS_BUILD))
+        }
+
+    @Test
+    @OptIn(RestrictedAmplitudeFeature::class)
+    fun `remote config uses current visibility during startup and refreshes on foreground entry`() =
+        runTest {
+            val lifecycle = ProcessLifecycleOwner.get().lifecycle as LifecycleRegistry
+            lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            val buildGate = CompletableDeferred<Unit>()
+            val amplitude = create(autocapture = emptySet(), flush = false, buildGate = buildGate)
+            assertEquals(true, amplitude.isAppInForeground)
+            lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            assertEquals(0, lifecycle.observerCount)
+            assertEquals(false, amplitude.isAppInForeground)
+
+            val remoteConfig = mockk<RemoteConfigClient>(relaxed = true)
+            every { remoteConfig.subscribe(any(), any(), any()) } answers {
+                assertEquals(false, amplitude.isAppInForeground)
+            }
+            every { remoteConfig.updateConfigs() } answers {
+                assertEquals(true, amplitude.isAppInForeground)
+            }
+            mockkObject(amplitude)
+            try {
+                every { amplitude.remoteConfigClient } returns remoteConfig
+                every { amplitude.diagnosticsClient } returns mockk<DiagnosticsClient>(relaxed = true)
+                buildGate.complete(Unit)
+                record(amplitude)
+                assertEquals(1, lifecycle.observerCount)
+                assertEquals(false, amplitude.isAppInForeground)
+                verify { remoteConfig.subscribe(any(), any(), any()) }
+                verify(exactly = 0) { remoteConfig.updateConfigs() }
+
+                lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+                advanceUntilIdle()
+                verify(exactly = 1) { remoteConfig.updateConfigs() }
+
+                lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+                advanceUntilIdle()
+                assertEquals(false, amplitude.isAppInForeground)
+                verify(exactly = 1) { remoteConfig.updateConfigs() }
+            } finally {
+                buildGate.cancel()
+                unmockkObject(amplitude)
+            }
         }
 
     @Test

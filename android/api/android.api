@@ -11,6 +11,7 @@ public class com/amplitude/android/Amplitude : com/amplitude/core/Amplitude {
 	protected fun diagnosticsContextProvider ()Lcom/amplitude/core/diagnostics/DiagnosticsContextProvider;
 	protected fun diagnosticsStorageDirectory ()Ljava/io/File;
 	public fun getSessionId ()J
+	public final fun isAppInForeground ()Ljava/lang/Boolean;
 	public final fun onEnterForeground (J)V
 	public final fun onExitForeground (J)V
 	public fun reset ()Lcom/amplitude/android/Amplitude;
