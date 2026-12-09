@@ -167,7 +167,7 @@ internal class UploadPipeline(
             DelayedEventsResult.Success -> settle(request, generation)
             DelayedEventsResult.RateLimited -> scheduleBackoff(RATE_LIMIT_MIN_DELAY_MS)
             is DelayedEventsResult.FailureNoRetry -> {
-                logger.error("Dropping delayed-events request ${request.id}: unrecoverable HTTP ${result.statusCode}")
+                logger.error("Dropping delayed-events request: unrecoverable HTTP ${result.statusCode}")
                 settle(request, generation)
             }
             is DelayedEventsResult.Failure -> scheduleBackoff(0L)

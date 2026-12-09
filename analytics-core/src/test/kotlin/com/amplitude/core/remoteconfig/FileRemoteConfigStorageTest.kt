@@ -1,6 +1,9 @@
 package com.amplitude.core.remoteconfig
 
+import com.amplitude.common.Logger
 import com.amplitude.common.jvm.ConsoleLogger
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -19,7 +22,8 @@ class FileRemoteConfigStorageTest {
     private fun storage(
         apiKey: String = "api-key",
         namespace: String = "instance",
-    ) = FileRemoteConfigStorage(directory, apiKey, namespace, ConsoleLogger.logger)
+        logger: Logger = ConsoleLogger.logger,
+    ) = FileRemoteConfigStorage(directory, apiKey, namespace, logger)
 
     private fun cacheFiles() = File(directory, "com.amplitude.remote-config").listFiles().orEmpty()
 
@@ -48,6 +52,18 @@ class FileRemoteConfigStorageTest {
 
         file.writeText("""{"apiKey":"api-key","config":{"a":""")
         assertNull(storage().read())
+    }
+
+    @Test
+    fun `should log only the exception class for an invalid remote config cache`() {
+        val logger = mockk<Logger>(relaxed = true)
+        val storage = storage(logger = logger)
+        runBlocking { storage.write(value) }
+        cacheFiles().single().writeText("""{"apiKey":"api-key","config":{""")
+
+        assertNull(storage.read())
+
+        verify(exactly = 1) { logger.warn("Unable to read remote-config cache: org.json.JSONException") }
     }
 
     @Test

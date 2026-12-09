@@ -403,7 +403,7 @@ class UploadPipelineTest {
                 coVerify(exactly = 1) { endpoint.send(any()) }
                 coVerify { queue.acknowledge(match { it.id == "stream-1" }) }
                 verify {
-                    logger.error("Dropping delayed-events request stream-1: unrecoverable HTTP 400")
+                    logger.error("Dropping delayed-events request: unrecoverable HTTP 400")
                 }
                 assertEquals(0L, currentTime)
             }

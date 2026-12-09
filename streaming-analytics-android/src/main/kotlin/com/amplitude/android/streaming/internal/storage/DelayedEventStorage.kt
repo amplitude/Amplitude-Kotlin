@@ -115,7 +115,7 @@ internal class DelayedEventStorage(
             } catch (error: FileNotFoundException) {
                 if (runCatching { !fileExists(file) }.getOrDefault(false)) null else throw QueueUnavailableException()
             } catch (error: SerializationException) {
-                logger.error("Failed to read delayed-events queue entry $key (corrupt): ${error.message}")
+                logger.error("Failed to read delayed-events queue entry $key (corrupt): ${error::class.java.name}")
                 null
             } catch (error: Exception) {
                 logger.error("Failed to read delayed-events queue entry $key: ${error.message}")

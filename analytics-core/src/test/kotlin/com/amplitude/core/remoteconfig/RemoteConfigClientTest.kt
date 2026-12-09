@@ -1139,6 +1139,23 @@ class RemoteConfigClientTest {
         }
 
     @Test
+    fun `should log only the exception class for an invalid remote config response`() =
+        runTest {
+            val responseBody = "synthetic-invalid-config"
+            val client =
+                createClient(
+                    customResponse = HttpClient.Response(statusCode = 200, body = responseBody),
+                    useVerifiableLogger = true,
+                )
+
+            client.updateConfigs()
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            verify { logger.error("Failed to parse configs from response: org.json.JSONException") }
+            verify(exactly = 0) { logger.error(match { responseBody in it }) }
+        }
+
+    @Test
     fun `ConfigMap extension functions - safe type extraction`() {
         val testConfig: ConfigMap =
             mapOf(

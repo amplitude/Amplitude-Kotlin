@@ -815,7 +815,7 @@ internal class RemoteConfigClientImpl(
                 logger.debug("Successfully parsed config blob with ${blob.size} top-level keys")
                 blob
             } catch (e: Exception) {
-                logger.error("Failed to parse configs from response: ${e.message}")
+                logger.error("Failed to parse configs from response: ${e::class.java.name}")
                 null
             }
         } ?: run {

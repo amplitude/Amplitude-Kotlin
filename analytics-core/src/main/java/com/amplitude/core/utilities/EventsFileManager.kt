@@ -428,16 +428,16 @@ public class EventsFileManager(
                         // must remain eligible for retry on the next initialization.
                         if (it.exists()) {
                             migrationComplete = false
-                            logger.warn("Failed to read event file during migration: ${it.name}: ${e.message}")
+                            logger.warn("Failed to read event file during migration: ${e::class.java.name}")
                         }
                         return@forEach
                     } catch (e: IOException) {
                         migrationComplete = false
-                        logger.warn("Failed to read event file during migration: ${it.name}: ${e.message}")
+                        logger.warn("Failed to read event file during migration: ${e::class.java.name}")
                         return@forEach
                     } catch (e: SecurityException) {
                         migrationComplete = false
-                        logger.warn("Failed to read event file during migration: ${it.name}: ${e.message}")
+                        logger.warn("Failed to read event file during migration: ${e::class.java.name}")
                         return@forEach
                     }
                 // V2 files can have an incomplete final write; an earlier delimiter still identifies the format.
@@ -454,8 +454,7 @@ public class EventsFileManager(
                     }.onFailure { e ->
                         if (e is JSONException) {
                             logger.error(
-                                "Failed to parse events (${normalizedContent.length} chars), dropping file: ${it.path}, " +
-                                    "error: ${e.javaClass.simpleName}",
+                                "Failed to parse events (${normalizedContent.length} chars), dropping file: ${e::class.java.name}",
                             )
                             this.remove(it.path)
                         } else {

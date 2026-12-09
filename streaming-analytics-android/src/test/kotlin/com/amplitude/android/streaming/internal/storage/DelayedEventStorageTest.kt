@@ -147,17 +147,17 @@ class DelayedEventStorageTest {
             }
 
         @Test
-        fun `should return null and log when the file is not valid json`() =
+        fun `should return null and log only the exception class when the file is not valid json`() =
             runTest {
                 val instanceName = uniqueInstance()
                 val logger = mockk<Logger>(relaxed = true)
                 val storage = storage(instanceName, logger)
                 storage.write("key-1", request())
-                File(queueDir(instanceName), "key-1.json").writeText("{not-json")
+                File(queueDir(instanceName), "key-1.json").writeText("""{"id":"synthetic-event-id","events":[""")
 
                 assertNull(storage.read("key-1"))
-                verify {
-                    logger.error(match { it.contains("Failed to read delayed-events queue entry key-1") })
+                verify(exactly = 1) {
+                    logger.error("Failed to read delayed-events queue entry key-1 (corrupt): kotlinx.serialization.json.internal.JsonDecodingException")
                 }
             }
 
