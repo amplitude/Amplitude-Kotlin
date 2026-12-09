@@ -70,7 +70,7 @@ public class IdentifyInterceptFileStorageHandler(
                 processed.onSuccess {
                     processedFilePaths.add(eventPath)
                 }.onFailure { e ->
-                    logger.warn("Identify Merge error: ${e.message}")
+                    logger.warn("Identify Merge error: ${e::class.java.name}")
                     // Discard the file even if delete fails so it cannot join a later batch.
                     processedFilePaths.add(eventPath)
                 }

@@ -312,45 +312,21 @@ class HttpClientTest {
     }
 
     @Test
-    fun `test logger calls include exception messages and generic request method works`() {
-        // Test 1: Exception message inclusion (original test)
-        server.enqueue(MockResponse().setResponseCode(500).setBody("Internal Server Error"))
+    fun `should log only the exception type for a malformed request URL`() {
+        val logger = mockk<Logger>(relaxed = true)
+        val httpClient = HttpClient(Configuration(apiKey = apiKey), logger)
 
-        val config =
-            Configuration(
-                apiKey = apiKey,
-                serverUrl = server.url("/").toString(),
+        val response =
+            httpClient.request(
+                HttpClient.Request(
+                    url = "invalid-protocol://example.com/config/$apiKey?config_group=android",
+                    method = HttpClient.Request.Method.GET,
+                ),
             )
-        val event = BaseEvent()
-        event.eventType = "test"
 
-        val httpClient = HttpClient(config, verifiableLogger)
-        httpClient.upload(JSONUtil.eventsToString(listOf(event)))
-
-        // Verify that the actual exception message is passed to the logger
-        verify {
-            verifiableLogger.warn(
-                match { message ->
-                    message.contains(
-                        "Failed to get input stream, falling back to error stream",
-                    ) &&
-                        message.contains(
-                            ":",
-                        ) // Should contain the actual exception message after the colon
-                },
-            )
-        }
-
-        // Test 2: Verify generic request functionality handles different status codes
-        server.enqueue(MockResponse().setResponseCode(200).setBody("{\"status\": \"success\"}"))
-
-        val directHttpClient = HttpClient(config, silentLogger) // Use silent logger for non-verification test
-
-        // Test generic request handling through upload method
-        val testResponse = directHttpClient.upload(JSONUtil.eventsToString(listOf(event)))
-
-        // Verify generic request method works correctly
-        assertTrue(200 in testResponse.status.range)
+        assertEquals(400, response.statusCode)
+        verify(exactly = 1) { logger.error("Attempted to use malformed URL: java.net.MalformedURLException") }
+        verify(exactly = 0) { logger.error(match { it.contains(apiKey) }) }
     }
 
     @Test

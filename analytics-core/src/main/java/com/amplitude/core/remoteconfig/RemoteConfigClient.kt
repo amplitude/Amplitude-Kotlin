@@ -586,7 +586,7 @@ internal class RemoteConfigClientImpl(
             runCatchingCancellable {
                 fetchWithRetry()
             }.getOrElse { e ->
-                logger.error("Error fetching remote configs: ${e.message}")
+                logger.error("Error fetching remote configs: ${e::class.java.name}")
                 return FetchOutcome.Failure
             } ?: return FetchOutcome.Failure
         val timestamp = time.nowMillis()
@@ -729,15 +729,11 @@ internal class RemoteConfigClientImpl(
                 parseConfigsFromResponse(response.body)
                     ?.let { AttemptResult.Success(it) } ?: AttemptResult.Retryable
             response.isClientError -> {
-                logger.error(
-                    "Client error on fetch remote config: ${response.statusCode}: ${response.statusMessage}",
-                )
+                logger.error("Client error on fetch remote config: ${response.statusCode}")
                 if (response.statusCode == HTTP_TOO_MANY_REQUESTS) AttemptResult.Retryable else AttemptResult.Fatal
             }
             else -> {
-                logger.warn(
-                    "Failed to fetch remote config: ${response.statusCode}: ${response.statusMessage}",
-                )
+                logger.warn("Failed to fetch remote config: ${response.statusCode}")
                 AttemptResult.Retryable
             }
         }

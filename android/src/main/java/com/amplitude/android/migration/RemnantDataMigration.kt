@@ -104,7 +104,7 @@ public class RemnantDataMigration(public val amplitude: Amplitude, private val d
             }
         }.onFailure { e ->
             LogcatLogger.logger.error(
-                "events migration failed: ${e.message}",
+                "events migration failed: ${e::class.java.name}",
             )
         }
     }
@@ -118,7 +118,7 @@ public class RemnantDataMigration(public val amplitude: Amplitude, private val d
             }
         }.onFailure { e ->
             LogcatLogger.logger.error(
-                "identifies migration failed: ${e.message}",
+                "identifies migration failed: ${e::class.java.name}",
             )
         }
     }
@@ -132,7 +132,7 @@ public class RemnantDataMigration(public val amplitude: Amplitude, private val d
             }
         }.onFailure { e ->
             LogcatLogger.logger.error(
-                "intercepted identifies migration failed: ${e.message}",
+                "intercepted identifies migration failed: ${e::class.java.name}",
             )
         }
     }
@@ -148,7 +148,7 @@ public class RemnantDataMigration(public val amplitude: Amplitude, private val d
             removeFromSource(rowId)
         }.onFailure { e ->
             LogcatLogger.logger.error(
-                "event migration failed: ${e.message}",
+                "event migration failed: ${e::class.java.name}",
             )
         }
     }

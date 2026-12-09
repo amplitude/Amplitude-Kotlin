@@ -2,6 +2,7 @@
 
 package com.amplitude.core.remoteconfig
 
+import com.amplitude.common.Logger
 import com.amplitude.common.jvm.ConsoleLogger
 import com.amplitude.core.Configuration
 import com.amplitude.core.RestrictedAmplitudeFeature
@@ -32,6 +33,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -44,6 +47,8 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
+import java.net.URL
+import java.util.concurrent.TimeUnit
 
 class RemoteConfigClientTest {
     @TempDir
@@ -1088,6 +1093,49 @@ class RemoteConfigClientTest {
                 capturedRequest.method,
                 "Should use GET method",
             )
+        }
+
+    @Test
+    fun `should omit the API key and URL from remote config failure logs`() =
+        runTest {
+            MockWebServer().use { server ->
+                val apiKey = "test-config-api-key"
+                val path = "/config/$apiKey?config_group=android"
+                val url = server.url(path).toString()
+                server.enqueue(MockResponse().setStatus("HTTP/1.1 403 Forbidden for URL: $url"))
+                val logger = mockk<Logger>(relaxed = true)
+                val httpClient = HttpClient(Configuration(apiKey = apiKey), logger)
+                val localHttpClient = mockk<HttpClient>()
+                every { localHttpClient.request(any()) } answers {
+                    val request = firstArg<HttpClient.Request>()
+                    httpClient.request(request.copy(url = server.url(URL(request.url).file).toString()))
+                }
+
+                val client =
+                    RemoteConfigClientImpl(
+                        apiKey = apiKey,
+                        serverZone = ServerZone.US,
+                        coroutineScope = testScope,
+                        networkIODispatcher = testDispatcher,
+                        storageIODispatcher = testDispatcher,
+                        storage = storage,
+                        httpClient = localHttpClient,
+                        logger = logger,
+                    )
+
+                client.updateConfigs()
+                testDispatcher.scheduler.advanceUntilIdle()
+
+                assertEquals(path, server.takeRequest(1, TimeUnit.SECONDS)?.path)
+                verify(exactly = 0) {
+                    logger.warn(match { it.contains(apiKey) })
+                    logger.error(match { it.contains(apiKey) })
+                }
+                verify {
+                    logger.warn("Failed to get input stream, falling back to error stream (HTTP 403): java.io.IOException")
+                    logger.error("Client error on fetch remote config: 403")
+                }
+            }
         }
 
     @Test

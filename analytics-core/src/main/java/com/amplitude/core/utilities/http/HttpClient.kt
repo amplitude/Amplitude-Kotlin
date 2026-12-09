@@ -43,14 +43,14 @@ internal class HttpClient(
             try {
                 URL(request.url)
             } catch (e: MalformedURLException) {
-                logger.error("Attempted to use malformed url: ${request.url}, error: ${e.message}")
+                logger.error("Attempted to use malformed URL: ${e::class.java.name}")
                 return Response(400, null, emptyMap(), "Malformed URL")
             }
         val connection: HttpURLConnection =
             try {
                 requestedURL.openConnection() as HttpURLConnection
             } catch (e: IOException) {
-                logger.error("Failed to open connection: ${e.message}")
+                logger.error("Failed to open connection: ${e::class.java.name}")
                 return Response(500, null, emptyMap(), "Connection failed", isTransportError = true)
             }
         try {
@@ -81,7 +81,7 @@ internal class HttpClient(
                                     connection.setRequestProperty("Content-Encoding", "gzip")
                                 }
                         } catch (e: Exception) {
-                            logger.warn("Gzip compression failed, sending uncompressed: ${e.message}")
+                            logger.warn("Gzip compression failed, sending uncompressed: ${e::class.java.name}")
                             null
                         }
                     } else {
@@ -104,10 +104,10 @@ internal class HttpClient(
             val responseBody: String?
             var inputStream: InputStream? = null
             try {
-                inputStream = getInputStream(connection)
+                inputStream = getInputStream(connection, responseCode)
                 responseBody = inputStream?.bufferedReader()?.use(BufferedReader::readText)
             } catch (e: IOException) {
-                logger.error("Failed to read response from server: ${e.message}")
+                logger.error("Failed to read response from server (HTTP $responseCode): ${e::class.java.name}")
                 return Response(408, null, emptyMap(), "Request timeout", isTransportError = true)
             } finally {
                 inputStream?.close()
@@ -123,8 +123,9 @@ internal class HttpClient(
 
             return Response(responseCode, responseBody, headers, responseMessage)
         } catch (e: Exception) {
-            logger.error("Request failed: ${e::class.java.name}: ${e.message}")
-            return Response(500, null, emptyMap(), "Request failed: ${e.message}", isTransportError = true)
+            val statusMessage = "Request failed: ${e::class.java.name}"
+            logger.error(statusMessage)
+            return Response(500, null, emptyMap(), statusMessage, isTransportError = true)
         } finally {
             connection.disconnect()
         }
@@ -134,11 +135,14 @@ internal class HttpClient(
         return configuration.apiKey
     }
 
-    private fun getInputStream(connection: HttpURLConnection): InputStream? {
+    private fun getInputStream(
+        connection: HttpURLConnection,
+        responseCode: Int,
+    ): InputStream? {
         return try {
             connection.inputStream
         } catch (e: IOException) {
-            logger.warn("Failed to get input stream, falling back to error stream: ${e.message}")
+            logger.warn("Failed to get input stream, falling back to error stream (HTTP $responseCode): ${e::class.java.name}")
             connection.errorStream
         }
     }

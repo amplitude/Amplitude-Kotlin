@@ -116,7 +116,7 @@ class UploadPipelineTest {
                 else -> 0L
             }
             coEvery { endpoint.send(any()) } returns when (waitingFor) {
-                "failure" -> DelayedEventsResult.Failure(500, "upstream down")
+                "failure" -> DelayedEventsResult.Failure(500)
                 "rate limit" -> DelayedEventsResult.RateLimited
                 else -> DelayedEventsResult.Success
             }
@@ -147,7 +147,7 @@ class UploadPipelineTest {
             coEvery { endpoint.send(any()) } returns if (status == 200) {
                 DelayedEventsResult.Success
             } else {
-                DelayedEventsResult.FailureNoRetry(400, "invalid request")
+                DelayedEventsResult.FailureNoRetry(400)
             }
             var diskWritable = false
             coEvery { queue.acknowledge(any()) } answers {
@@ -232,7 +232,7 @@ class UploadPipelineTest {
         @ValueSource(strings = ["failure", "rate limit", "heartbeat"])
         fun `should pause scheduled uploads offline and resume on reconnect flush`(waitingFor: String) = runTest {
             coEvery { endpoint.send(any()) } returns when (waitingFor) {
-                "failure" -> DelayedEventsResult.Failure(500, "upstream down")
+                "failure" -> DelayedEventsResult.Failure(500)
                 "rate limit" -> DelayedEventsResult.RateLimited
                 else -> DelayedEventsResult.Success
             }
@@ -328,6 +328,7 @@ class UploadPipelineTest {
             uploader.onNewEvent()
             testScheduler.runCurrent()
             assertEquals(1, attempts)
+            verify(exactly = 1) { logger.error("Delayed-events upload failed: java.lang.IllegalStateException") }
             advanceTimeBy(2_000L)
             testScheduler.runCurrent()
             assertEquals(2, attempts)
@@ -344,7 +345,7 @@ class UploadPipelineTest {
                 realQueue.enqueue(instantRequest("stream-2"))
                 coEvery { endpoint.send(any()) } answers {
                     if (firstArg<DelayedEventsRequestDto>().id == "stream-1" && statusCode == 400) {
-                        DelayedEventsResult.FailureNoRetry(statusCode, "invalid")
+                        DelayedEventsResult.FailureNoRetry(statusCode)
                     } else {
                         DelayedEventsResult.Success
                     }
@@ -394,7 +395,7 @@ class UploadPipelineTest {
         fun `drops an unrecoverable 400 without retrying`() =
             runTest {
                 coEvery { endpoint.send(any()) } returns
-                    DelayedEventsResult.FailureNoRetry(statusCode = 400, message = "invalid request")
+                    DelayedEventsResult.FailureNoRetry(statusCode = 400)
 
                 pipeline().onNewEvent()
                 testScheduler.runCurrent()
@@ -402,7 +403,7 @@ class UploadPipelineTest {
                 coVerify(exactly = 1) { endpoint.send(any()) }
                 coVerify { queue.acknowledge(match { it.id == "stream-1" }) }
                 verify {
-                    logger.error(match { it.contains("stream-1") && it.contains("400") })
+                    logger.error("Dropping delayed-events request stream-1: unrecoverable HTTP 400")
                 }
                 assertEquals(0L, currentTime)
             }
@@ -423,7 +424,7 @@ class UploadPipelineTest {
                 }
                 coEvery { endpoint.send(any()) } returnsMany
                     listOf(
-                        DelayedEventsResult.FailureNoRetry(statusCode = 400, message = "invalid request"),
+                        DelayedEventsResult.FailureNoRetry(statusCode = 400),
                         DelayedEventsResult.Success,
                     )
 
@@ -442,7 +443,7 @@ class UploadPipelineTest {
             runTest {
                 coEvery { endpoint.send(any()) } returnsMany
                     listOf(
-                        DelayedEventsResult.Failure(statusCode = 500, message = "upstream down"),
+                        DelayedEventsResult.Failure(statusCode = 500),
                         DelayedEventsResult.Success,
                     )
 
@@ -480,13 +481,13 @@ class UploadPipelineTest {
             runTest {
                 coEvery { endpoint.send(any()) } returnsMany
                     listOf(
-                        DelayedEventsResult.Failure(statusCode = 500, message = "1"),
-                        DelayedEventsResult.Failure(statusCode = 500, message = "2"),
-                        DelayedEventsResult.Failure(statusCode = 500, message = "3"),
-                        DelayedEventsResult.Failure(statusCode = 500, message = "4"),
-                        DelayedEventsResult.Failure(statusCode = 500, message = "5"),
-                        DelayedEventsResult.Failure(statusCode = 500, message = "6"),
-                        DelayedEventsResult.Failure(statusCode = 500, message = "7"),
+                        DelayedEventsResult.Failure(statusCode = 500),
+                        DelayedEventsResult.Failure(statusCode = 500),
+                        DelayedEventsResult.Failure(statusCode = 500),
+                        DelayedEventsResult.Failure(statusCode = 500),
+                        DelayedEventsResult.Failure(statusCode = 500),
+                        DelayedEventsResult.Failure(statusCode = 500),
+                        DelayedEventsResult.Failure(statusCode = 500),
                         DelayedEventsResult.Success,
                     )
 
@@ -508,10 +509,10 @@ class UploadPipelineTest {
             runTest {
                 coEvery { endpoint.send(any()) } returnsMany
                     listOf(
-                        DelayedEventsResult.Failure(statusCode = 500, message = "1"),
-                        DelayedEventsResult.Failure(statusCode = 500, message = "2"),
-                        DelayedEventsResult.Failure(statusCode = 500, message = "3"),
-                        DelayedEventsResult.Failure(statusCode = 500, message = "4"),
+                        DelayedEventsResult.Failure(statusCode = 500),
+                        DelayedEventsResult.Failure(statusCode = 500),
+                        DelayedEventsResult.Failure(statusCode = 500),
+                        DelayedEventsResult.Failure(statusCode = 500),
                         DelayedEventsResult.RateLimited,
                         DelayedEventsResult.Success,
                     )
@@ -541,9 +542,9 @@ class UploadPipelineTest {
                 }
                 coEvery { endpoint.send(any()) } returnsMany
                     listOf(
-                        DelayedEventsResult.Failure(statusCode = 500, message = "upstream down"),
+                        DelayedEventsResult.Failure(statusCode = 500),
                         DelayedEventsResult.Success,
-                        DelayedEventsResult.Failure(statusCode = 500, message = "upstream down"),
+                        DelayedEventsResult.Failure(statusCode = 500),
                         DelayedEventsResult.Success,
                     )
 
@@ -584,7 +585,7 @@ class UploadPipelineTest {
             runTest {
                 val pipeline = pipeline()
                 coEvery { endpoint.send(any()) } returns
-                    DelayedEventsResult.Failure(statusCode = 500, message = "upstream down")
+                    DelayedEventsResult.Failure(statusCode = 500)
                 pipeline.onNewEvent()
                 testScheduler.runCurrent()
                 advanceTimeBy(400L)
@@ -605,7 +606,7 @@ class UploadPipelineTest {
             runTest {
                 val pipeline = pipeline()
                 coEvery { endpoint.send(any()) } returns
-                    DelayedEventsResult.Failure(statusCode = 500, message = "upstream down")
+                    DelayedEventsResult.Failure(statusCode = 500)
                 pipeline.onNewEvent()
                 advanceTimeBy(1L)
                 coVerify(exactly = 1) { endpoint.send(any()) }
@@ -1029,7 +1030,7 @@ class UploadPipelineTest {
             runTest {
                 val pipeline = pipeline()
                 coEvery { endpoint.send(any()) } returns
-                    DelayedEventsResult.Failure(statusCode = 500, message = "upstream down")
+                    DelayedEventsResult.Failure(statusCode = 500)
                 pipeline.onNewEvent()
                 advanceTimeBy(1L)
 

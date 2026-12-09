@@ -1,5 +1,6 @@
 package com.amplitude.core.platform.intercept
 
+import com.amplitude.common.Logger
 import com.amplitude.core.Configuration
 import com.amplitude.core.events.IdentifyEvent
 import com.amplitude.core.events.IdentifyOperation
@@ -11,6 +12,7 @@ import com.amplitude.core.utils.FakeAmplitude
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -143,6 +145,26 @@ class IdentifyInterceptStorageHandlerTest {
                 handler.clearIdentifyIntercepts()
 
                 assertNull(handler.getTransferIdentifyEvent())
+            }
+        }
+
+        @Test
+        fun `should omit malformed identify contents from merge logs`() {
+            val amplitude = createAmplitude()
+            val userId = "identify-private-user"
+            val logger = mockk<Logger>(relaxed = true)
+            val storage = mockk<EventsFileStorage>()
+            coEvery { storage.rollover() } returns Unit
+            every { storage.readEventsContent() } returns listOf("identify-file")
+            coEvery { storage.getEventsString("identify-file") } returns """[{"user_id":"$userId"}"""
+            every { storage.removeFile("identify-file") } returns true
+            val handler = IdentifyInterceptFileStorageHandler(storage, logger, amplitude)
+
+            runTest(amplitude.testDispatcher) {
+                assertNull(handler.getTransferIdentifyEvent())
+                verify(exactly = 1) { logger.warn("Identify Merge error: org.json.JSONException") }
+                verify(exactly = 0) { logger.warn(match { userId in it }) }
+                verify(exactly = 1) { storage.removeFile("identify-file") }
             }
         }
 

@@ -472,20 +472,13 @@ internal class DiagnosticsClientImpl(
                 )
             val response = httpClient.request(request)
             if (!response.isSuccessful) {
-                val responseBody = response.body
-                if (!responseBody.isNullOrEmpty()) {
-                    logger.error(
-                        "DiagnosticsClient: Failed to upload diagnostics: ${response.statusCode}: $responseBody",
-                    )
-                } else {
-                    logger.error("DiagnosticsClient: Failed to upload diagnostics: ${response.statusCode}")
-                }
+                logger.error("DiagnosticsClient: Failed to upload diagnostics: ${response.statusCode}")
                 return@runCatchingCancellable
             }
 
             logger.debug("DiagnosticsClient: Uploaded diagnostics : $jsonString")
         }.onFailure { e ->
-            logger.error("DiagnosticsClient: Failed to upload diagnostics: ${e.message}")
+            logger.error("DiagnosticsClient: Failed to upload diagnostics: ${e::class.java.name}")
         }
     }
 
