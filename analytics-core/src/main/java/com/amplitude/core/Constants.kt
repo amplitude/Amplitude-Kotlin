@@ -2,7 +2,10 @@ package com.amplitude.core
 
 public object Constants {
     public const val SDK_LIBRARY: String = "amplitude-kotlin"
-    public const val SDK_VERSION: String = "0.0.1"
+
+    /** The version of the analytics-core artifact. */
+    public const val SDK_VERSION: String = BuildConfig.SDK_VERSION
+
     public const val DEFAULT_API_HOST: String = "https://api2.amplitude.com/2/httpapi"
     public const val EU_DEFAULT_API_HOST: String = "https://api.eu.amplitude.com/2/httpapi"
     public const val BATCH_API_HOST: String = "https://api2.amplitude.com/batch"

@@ -786,7 +786,7 @@ internal class RemoteConfigClientImpl(
         return mapOf(
             "X-Client-Platform" to "Android",
             "X-Client-Version" to "$apiVersion",
-            "X-Client-Library" to "${SDK_LIBRARY}/${SDK_VERSION}",
+            "X-Client-Library" to "$SDK_LIBRARY/$SDK_VERSION",
         )
     }
 
