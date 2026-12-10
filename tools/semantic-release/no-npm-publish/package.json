@@ -1,0 +1,7 @@
+{
+  "name": "@semantic-release/npm",
+  "version": "0.0.0",
+  "private": true,
+  "main": "index.cjs",
+  "description": "Disables npm publishing for the Gradle-based Android SDK release workflows."
+}
