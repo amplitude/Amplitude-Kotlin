@@ -1002,7 +1002,7 @@ class RemoteConfigClientTest {
         }
 
     @Test
-    fun `server zone US - uses correct endpoint URL`() =
+    fun `server zone US - uses correct endpoint URL and sends SDK build version`() =
         runTest {
             val requestSlot = slot<HttpClient.Request>()
             val mockHttpClient = mockk<HttpClient>()
@@ -1038,6 +1038,8 @@ class RemoteConfigClientTest {
                 "https://sr-client-cfg.amplitude.com/config/test-key-us?config_group=android",
                 url,
             )
+            val sdkVersion = System.getProperty("amplitude.test.sdkVersion")
+            assertEquals("amplitude-kotlin/$sdkVersion", capturedRequest.headers["X-Client-Library"])
             assertFalse(capturedRequest.headers.containsKey("Authorization"))
             assertEquals(
                 HttpClient.Request.Method.GET,
