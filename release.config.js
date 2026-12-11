@@ -24,27 +24,7 @@ module.exports = {
       "changelogFile": "CHANGELOG.md"
     }],
     "@semantic-release/github",
-    [
-      "@google/semantic-release-replace-plugin",
-      {
-        "replacements": [
-          {
-            "files": ["gradle.properties"],
-            "from": "VERSION_NAME=.*",
-            "to": "VERSION_NAME=${nextRelease.version}",
-            "results": [
-              {
-                "file": "gradle.properties",
-                "hasChanged": true,
-                "numMatches": 1,
-                "numReplacements": 1
-              }
-            ],
-            "countMatches": true
-          },
-        ]
-      }
-    ],
+    "./tools/semantic-release/gradle-version.mjs",
     ["@semantic-release/git", {
       "assets": ["gradle.properties", "CHANGELOG.md"],
       "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
