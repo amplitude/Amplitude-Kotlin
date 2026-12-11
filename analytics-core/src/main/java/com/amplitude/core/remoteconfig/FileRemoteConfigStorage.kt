@@ -31,7 +31,7 @@ internal class FileRemoteConfigStorage(
                 if (timestamp <= 0L) return null
                 CachedRemoteConfig(envelope.getJSONObject(CONFIG).toString(), timestamp)
             } catch (e: Exception) {
-                logger.warn("Unable to read remote-config cache: ${e.message}")
+                logger.warn("Unable to read remote-config cache: ${e::class.java.name}")
                 null
             }
         }

@@ -23,13 +23,53 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
+import java.io.IOException
 
 /** The request body as one string; [HttpClient.Request.body] holds it as segments to be streamed. */
 private val HttpClient.Request.bodyText: String?
     get() = body?.joinToString(separator = "")
 
 class DiagnosticsClientTest {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `upload failures log only the response status or transport exception class`(transportFailure: Boolean) =
+        runBlocking {
+            val privateBody = "echoed private request data"
+            val privateReason = "echoed private reason"
+            val httpClient = mockk<HttpClient>()
+            if (transportFailure) {
+                every { httpClient.request(any()) } throws IOException(privateBody)
+            } else {
+                every { httpClient.request(any()) } returns HttpClient.Response(400, privateBody, statusMessage = privateReason)
+            }
+            val firstError = CompletableDeferred<String>()
+            val logger = mockk<Logger>(relaxed = true)
+            every { logger.error(any()) } answers {
+                firstError.complete(firstArg())
+                Unit
+            }
+            val client = createClient(httpClient = httpClient, sampleRate = 1.0, logger = logger)
+
+            try {
+                client.increment("counter", 1)
+                client.flush()
+
+                val detail = if (transportFailure) "java.io.IOException" else "400"
+                assertEquals(
+                    "DiagnosticsClient: Failed to upload diagnostics: $detail",
+                    withTimeout(5_000) { firstError.await() },
+                )
+                verify(exactly = 0) {
+                    logger.error(match { it.contains(privateBody) || it.contains(privateReason) })
+                }
+            } finally {
+                client.close()
+            }
+        }
+
     @Test
     fun `flush uploads payload with tags counters histograms and events`() =
         runBlocking {
@@ -548,8 +588,8 @@ class DiagnosticsClientTest {
         enabled: Boolean = true,
         serverZone: ServerZone = ServerZone.US,
         coroutineScope: CoroutineScope = CoroutineScope(Dispatchers.Default),
+        logger: Logger = mockk(relaxed = true),
     ): DiagnosticsClientImpl {
-        val logger = mockk<Logger>(relaxed = true)
         val storageDir = File.createTempFile("diagnostics", "test").parentFile
 
         return DiagnosticsClientImpl(

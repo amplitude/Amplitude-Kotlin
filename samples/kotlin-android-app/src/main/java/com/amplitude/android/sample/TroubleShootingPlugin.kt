@@ -13,10 +13,7 @@ class TroubleShootingPlugin : DestinationPlugin() {
 
     override fun setup(amplitude: Amplitude) {
         logger = amplitude.logger
-        val apiKey = amplitude.configuration.apiKey
-        val serverZone = amplitude.configuration.serverZone
-        val serverUrl = amplitude.configuration.serverUrl
-        logger.debug("Current Configuration : {\"apiKey\": $apiKey, \"serverZone\": $serverZone, \"serverUrl\": $serverUrl}")
+        logger.debug("Current configuration server zone: ${amplitude.configuration.serverZone}")
         super.setup(amplitude)
     }
 

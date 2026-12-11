@@ -7,6 +7,7 @@ import com.amplitude.core.Constants
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,6 +27,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -80,23 +83,23 @@ class DelayedEventsEndpointTest {
                 assertEquals(DelayedEventsResult.RateLimited, send())
             }
 
-        @Test
-        fun `400 is FailureNoRetry`() =
+        @ParameterizedTest
+        @ValueSource(strings = ["", "echoed private request data"])
+        fun `400 uses only the status code regardless of the response body or reason`(body: String) =
             runTest {
-                server.enqueue(MockResponse().setResponseCode(400).setBody("invalid json"))
-                assertEquals(
-                    DelayedEventsResult.FailureNoRetry(statusCode = 400, message = "invalid json"),
-                    send(),
-                )
+                server.enqueue(MockResponse().setStatus("HTTP/1.1 400 echoed private reason").setBody(body))
+
+                assertEquals(DelayedEventsResult.FailureNoRetry(statusCode = 400), send())
+                verify(exactly = 0) { logger.error(any()) }
             }
 
         @Test
-        fun `5xx uses the response body as the failure message`() =
+        fun `5xx returns a retryable failure with the status code`() =
             runTest {
                 server.enqueue(MockResponse().setResponseCode(500).setBody("upstream down"))
                 val result = send()
                 assertEquals(
-                    DelayedEventsResult.Failure(statusCode = 500, message = "upstream down"),
+                    DelayedEventsResult.Failure(statusCode = 500),
                     result,
                 )
             }
@@ -145,6 +148,20 @@ class DelayedEventsEndpointTest {
             }
 
         @Test
+        fun `invalid server URL is omitted from the error log`() =
+            runTest {
+                val configuration = Configuration(
+                    apiKey = "test-api-key",
+                    serverUrl = "https://example.com/invalid path?token=private-token",
+                )
+
+                assertEquals(DelayedEventsResult.Failure(statusCode = null), send(configuration))
+                verify(exactly = 1) { logger.error("Invalid delayed-events URI: java.net.URISyntaxException") }
+                verify(exactly = 0) { logger.error(match { it.contains("private-token") }) }
+                assertEquals(0, server.requestCount)
+            }
+
+        @Test
         fun `non-HTTP serverUrl is a failure`() =
             runTest {
                 val configuration =
@@ -174,10 +191,7 @@ class DelayedEventsEndpointTest {
                     )
 
                 assertEquals(
-                    DelayedEventsResult.Failure(
-                        statusCode = null,
-                        message = "Delayed-events URL is not HTTP",
-                    ),
+                    DelayedEventsResult.Failure(statusCode = null),
                     result,
                 )
                 assertEquals(0, server.requestCount)
@@ -220,9 +234,10 @@ class DelayedEventsEndpointTest {
                     ).send(request)
 
                 assertEquals(
-                    DelayedEventsResult.Failure(statusCode = null, message = "encode failed"),
+                    DelayedEventsResult.Failure(statusCode = null),
                     result,
                 )
+                verify(exactly = 1) { logger.error("Failed to serialize delayed-events request: kotlinx.serialization.SerializationException") }
                 assertEquals(0, server.requestCount)
             }
 

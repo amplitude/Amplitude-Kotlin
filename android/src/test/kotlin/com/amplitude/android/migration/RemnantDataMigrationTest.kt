@@ -7,13 +7,18 @@ import com.amplitude.android.Amplitude
 import com.amplitude.android.Configuration
 import com.amplitude.core.Storage
 import com.amplitude.core.utilities.ConsoleLoggerProvider
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
 import org.junit.jupiter.api.Assertions
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -47,6 +52,29 @@ class RemnantDataMigrationTest {
     fun `not database file should not fail`() {
         checkLegacyDataMigration("not_db_file", 0)
     }
+
+    @Test
+    fun `should omit malformed database event contents from migration logs`() =
+        runTest {
+            val userId = "database-migration-private-user"
+            val databaseStorage = mockk<DatabaseStorage>(relaxed = true)
+            every { databaseStorage.getValue(any()) } returns null
+            every { databaseStorage.getLongValue(any()) } returns null
+            every { databaseStorage.readEventsContent() } answers {
+                listOf(JSONObject("""{"user_id":"$userId""""))
+            }
+            val amplitude = mockk<Amplitude>()
+            val storage = mockk<Storage>(relaxed = true)
+            every { storage.read(any()) } returns null
+            every { amplitude.storage } returns storage
+            every { amplitude.identifyInterceptStorage } returns mockk(relaxed = true)
+
+            RemnantDataMigration(amplitude, databaseStorage).execute()
+
+            val messages = ShadowLog.getLogsForTag("Amplitude").map { it.msg }
+            Assertions.assertTrue(messages.contains("events migration failed: org.json.JSONException"))
+            Assertions.assertTrue(messages.none { userId in it })
+        }
 
     private fun checkLegacyDataMigration(
         legacyDbName: String,

@@ -8,7 +8,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import java.io.IOException
-import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URISyntaxException
 
@@ -47,17 +46,14 @@ internal class DelayedEventsEndpoint(
                 try {
                     delayedEventsBaseUrl.url("delayed").openConnection() as? HttpURLConnection
                 } catch (error: URISyntaxException) {
-                    logger.error("Invalid delayed-events URI: ${error.message}")
-                    return@withContext DelayedEventsResult.Failure(statusCode = null, message = error.message)
+                    logger.error("Invalid delayed-events URI: ${error::class.java.name}")
+                    return@withContext DelayedEventsResult.Failure(statusCode = null)
                 } catch (error: IOException) {
-                    logger.error("Failed to open delayed-events connection: ${error.message}")
-                    return@withContext DelayedEventsResult.Failure(statusCode = null, message = error.message)
+                    logger.error("Failed to open delayed-events connection: ${error::class.java.name}")
+                    return@withContext DelayedEventsResult.Failure(statusCode = null)
                 } ?: run {
                     logger.error("Delayed-events URL is not HTTP")
-                    return@withContext DelayedEventsResult.Failure(
-                        statusCode = null,
-                        message = "Delayed-events URL is not HTTP",
-                    )
+                    return@withContext DelayedEventsResult.Failure(statusCode = null)
                 }
 
             try {
@@ -72,49 +68,22 @@ internal class DelayedEventsEndpoint(
                     it.write(requestBody.toByteArray(Charsets.UTF_8))
                 }
                 val statusCode = connection.responseCode
-                val message =
-                    readBody(connection)
-                        ?.takeIf { it.isNotBlank() }
-                        ?: connection.responseMessage
                 when (statusCode) {
                     in 200..299 -> DelayedEventsResult.Success
                     HTTP_TOO_MANY_REQUESTS -> DelayedEventsResult.RateLimited
-                    in 400..499 ->
-                        DelayedEventsResult.FailureNoRetry(
-                            statusCode = statusCode,
-                            message = message,
-                        )
-                    else ->
-                        DelayedEventsResult.Failure(
-                            statusCode = statusCode,
-                            message = message,
-                        )
+                    in 400..499 -> DelayedEventsResult.FailureNoRetry(statusCode)
+                    else -> DelayedEventsResult.Failure(statusCode)
                 }
             } catch (error: IOException) {
-                logger.error("Delayed-events request failed: ${error.message}")
-                DelayedEventsResult.Failure(statusCode = null, message = error.message)
+                logger.error("Delayed-events request failed: ${error::class.java.name}")
+                DelayedEventsResult.Failure(statusCode = null)
             } finally {
                 connection.disconnect()
             }
         }
 
     private fun serializationFailure(error: Exception): DelayedEventsResult.Failure {
-        logger.error("Failed to serialize delayed-events request: ${error.message}")
-        return DelayedEventsResult.Failure(statusCode = null, message = error.message)
-    }
-
-    private fun readBody(connection: HttpURLConnection): String? {
-        val stream: InputStream? =
-            try {
-                connection.inputStream
-            } catch (_: IOException) {
-                connection.errorStream
-            }
-        return try {
-            stream?.bufferedReader()
-                ?.use { it.readText() }
-        } catch (_: IOException) {
-            null
-        }
+        logger.error("Failed to serialize delayed-events request: ${error::class.java.name}")
+        return DelayedEventsResult.Failure(statusCode = null)
     }
 }

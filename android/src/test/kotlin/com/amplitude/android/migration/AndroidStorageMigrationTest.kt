@@ -2,13 +2,20 @@ package com.amplitude.android.migration
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.amplitude.android.storage.AndroidStorageV2
 import com.amplitude.android.utilities.AndroidStorage
+import com.amplitude.common.Logger
 import com.amplitude.common.jvm.ConsoleLogger
 import com.amplitude.core.Storage
 import com.amplitude.core.events.BaseEvent
 import com.amplitude.core.utilities.Diagnostics
 import com.amplitude.core.utilities.toEvents
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.junit.Assert
 import org.junit.Test
@@ -113,6 +120,23 @@ class AndroidStorageMigrationTest {
             Assert.assertEquals("event-4444", events[3].eventType)
         }
     }
+
+    @Test
+    fun `should omit malformed event contents from file migration logs`() =
+        runTest {
+            val userId = "file-migration-private-user"
+            val logger = mockk<Logger>(relaxed = true)
+            val source = mockk<AndroidStorageV2>(relaxed = true)
+            val destination = mockk<AndroidStorageV2>(relaxed = true)
+            every { source.read(any()) } returns null
+            every { source.readEventsContent() } returns listOf("events-file")
+            coEvery { source.getEventsString("events-file") } returns """[{"user_id":"$userId"}"""
+
+            AndroidStorageMigration(source, destination, logger).execute()
+
+            verify(exactly = 1) { logger.error("can't move event files: org.json.JSONException") }
+            verify(exactly = 0) { logger.error(match { userId in it }) }
+        }
 
     @Test
     fun `missing source should not fail`() {

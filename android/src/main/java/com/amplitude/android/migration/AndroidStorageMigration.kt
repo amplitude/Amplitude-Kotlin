@@ -37,7 +37,7 @@ public class AndroidStorageMigration(
                         count++
                         destination.writeEvent(event)
                     }.onFailure { e ->
-                        logger.error("can't move event ($event) from file $sourceEventFilePath: ${e.message}")
+                        logger.error("can't move event from file: ${e::class.java.name}")
                     }
                 }
                 logger.debug("Migrated $count/${baseEvents.size} events from $sourceEventFilePath")
@@ -46,7 +46,7 @@ public class AndroidStorageMigration(
             source.cleanupMetadata()
             destination.rollover()
         }.onFailure { e ->
-            logger.error("can't move event files: ${e.message}")
+            logger.error("can't move event files: ${e::class.java.name}")
         }
     }
 

@@ -875,12 +875,28 @@ class EventsFileManagerTest {
             }
 
         @Test
-        fun `should not log the payload of a malformed legacy file during migration`() {
-            File(tempDir, "$STORAGE_KEY-0").writeText("[{\"user_id\":\"$SENSITIVE_MARKER\"")
+        fun `should not log the path or payload of a malformed legacy file during migration`() {
+            val storageKey = "test-project-api-key"
+            File(tempDir, "$storageKey-0").writeText("[{\"user_id\":\"$SENSITIVE_MARKER\"")
 
-            manager.read()
+            EventsFileManager(tempDir, storageKey, createPropertiesFile(storageKey), recordingLogger, testDiagnostics)
 
             assertPayloadNotLogged()
+            assertTrue(recordingLogger.messages.none { storageKey in it })
+        }
+
+        @Test
+        fun `should log only the exception class when a legacy file cannot be read during migration`() {
+            val storageKey = "test-project-api-key"
+            val unreadableBatch = File(tempDir, "$storageKey-0")
+            assertTrue(unreadableBatch.mkdir())
+
+            EventsFileManager(tempDir, storageKey, createPropertiesFile(storageKey), recordingLogger, testDiagnostics)
+
+            assertEquals(
+                listOf("Failed to read event file during migration: java.io.FileNotFoundException"),
+                recordingLogger.messages,
+            )
         }
 
         private fun assertPayloadNotLogged() {

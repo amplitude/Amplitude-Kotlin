@@ -90,7 +90,7 @@ internal class UploadPipeline(
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    logger.error("Delayed-events upload failed: ${error.message}")
+                    logger.error("Delayed-events upload failed: ${error::class.java.name}")
                     currentTimeMs() + DELAYS_IN_MS.first()
                 }
                 if (deadline == null && workerUploadTriggers.value == trigger) {
@@ -167,7 +167,7 @@ internal class UploadPipeline(
             DelayedEventsResult.Success -> settle(request, generation)
             DelayedEventsResult.RateLimited -> scheduleBackoff(RATE_LIMIT_MIN_DELAY_MS)
             is DelayedEventsResult.FailureNoRetry -> {
-                logger.error("Dropping delayed-events request ${request.id}: unrecoverable HTTP ${result.statusCode} ${result.message}")
+                logger.error("Dropping delayed-events request: unrecoverable HTTP ${result.statusCode}")
                 settle(request, generation)
             }
             is DelayedEventsResult.Failure -> scheduleBackoff(0L)
