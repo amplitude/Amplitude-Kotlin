@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { load } from "js-yaml";
 
 import { planRelease } from "./publisher.mjs";
+
+const workflowSha = "b".repeat(40);
 
 function repository(t) {
   const cwd = mkdtempSync(join(tmpdir(), "release-plan-"));
@@ -26,6 +28,8 @@ function repository(t) {
   git("config", "user.email", "test@example.com");
   mkdirSync(join(cwd, "unified"));
   mkdirSync(join(cwd, "android"));
+  writeFileSync(join(cwd, "CHANGELOG.md"), "Analytics history\n");
+  writeFileSync(join(cwd, "unified/CHANGELOG.md"), "Unified history\n");
   writeFileSync(join(cwd, "gradle.properties"), "VERSION_NAME=1.10.0\n");
   commit("unified/gradle.properties", "VERSION_NAME=2.1.0\n", "chore: initial");
   git("tag", "v1.9.0");
@@ -43,21 +47,21 @@ test("previews independent versions and notes without changing source or refs", 
   git("checkout", "--detach", "-q", sourceSha);
   const before = git("show-ref", "--head");
 
-  const analytics = await planRelease({ cwd, sourceSha, lane: "analytics" });
+  const analytics = await planRelease({ cwd, workflowSha, sourceSha, lane: "analytics" });
   assert.equal(analytics.sourceSha, sourceSha);
   assert.equal(analytics.tag, "v1.11.0");
   assert.match(analytics.notes, /analytics feature/);
   assert.doesNotMatch(analytics.notes, /wrapper change/);
 
   for (const [releaseType, version] of [["patch", "2.1.1"], ["minor", "2.2.0"], ["major", "3.0.0"]]) {
-    const plan = await planRelease({ cwd, sourceSha, lane: "unified", releaseType });
+    const plan = await planRelease({ cwd, workflowSha, sourceSha, lane: "unified", releaseType });
     assert.equal(plan.tag, "unified-v" + version);
     assert.match(plan.notes, /wrapper change/);
     assert.doesNotMatch(plan.notes, /analytics feature/);
   }
   assert.equal(git("status", "--porcelain"), "");
   assert.equal(git("show-ref", "--head"), before);
-  await assert.rejects(planRelease({ cwd, sourceSha: previous, lane: "analytics" }), /exact source SHA/);
+  await assert.rejects(planRelease({ cwd, workflowSha, sourceSha: previous, lane: "analytics" }), /exact source SHA/);
 });
 
 test("skips unrelated, opted-out and fully reverted changes", async (t) => {
@@ -66,16 +70,16 @@ test("skips unrelated, opted-out and fully reverted changes", async (t) => {
   commit("unified/release-trigger", "1", "fix: wrapper");
   git("revert", "--no-edit", "HEAD");
   const sourceSha = commit("README.md", "docs", "feat: unrelated");
-  const plan = await planRelease({ cwd, sourceSha, lane: "analytics" });
+  const plan = await planRelease({ cwd, workflowSha, sourceSha, lane: "analytics" });
   assert.equal(plan.hasRelease, false);
-  const unified = await planRelease({ cwd, sourceSha, lane: "unified", releaseType: "major" });
+  const unified = await planRelease({ cwd, workflowSha, sourceSha, lane: "unified", releaseType: "major" });
   assert.equal(unified.hasRelease, false);
 });
 
 test("honors configured breaking notes and fails on conflicting or missing release evidence", async (t) => {
   const { cwd, git, commit } = repository(t);
   const sourceSha = commit("android/file", "change", "fix: change\n\nBREAKING: new API");
-  const input = { cwd, sourceSha, lane: "analytics" };
+  const input = { cwd, workflowSha, sourceSha, lane: "analytics" };
   assert.equal((await planRelease(input)).tag, "v2.0.0");
   const other = commit("README.md", "docs", "chore: unrelated");
   git("tag", "v2.0.0", other);
@@ -89,10 +93,10 @@ test("rejects refs, abbreviated SHAs and invalid lane or bump combinations", asy
   const { cwd, git } = repository(t);
   const sourceSha = git("rev-parse", "HEAD");
   for (const sha of ["main", sourceSha.slice(0, 8), "HEAD"]) {
-    await assert.rejects(planRelease({ cwd, sourceSha: sha, lane: "analytics" }), /exact source SHA/);
+    await assert.rejects(planRelease({ cwd, workflowSha, sourceSha: sha, lane: "analytics" }), /exact source SHA/);
   }
   for (const [lane, releaseType] of [["other", "auto"], ["analytics", "major"], ["unified", "auto"]]) {
-    await assert.rejects(planRelease({ cwd, sourceSha, lane, releaseType }), /Analytics requires/);
+    await assert.rejects(planRelease({ cwd, workflowSha, sourceSha, lane, releaseType }), /Analytics requires/);
   }
 });
 
@@ -123,13 +127,17 @@ test("requires the exact protected main tip before starting either lane", () => 
   assert.ok(!validate(branch, { WORKFLOW_SHA: "main" }));
   assert.ok(!validate(branch, { LANE: "unified" }));
   assert.equal(jobs.test.needs, "validate");
-  assert.equal(jobs.unified.needs, "validate");
+  assert.equal(jobs.plan.needs, "test");
+  assert.equal(jobs.unified.needs, "plan");
+  assert.equal(jobs.unified.steps.at(-1).env.VERSION, "${{ needs.plan.outputs.version }}");
 });
 
 test("checks out the approved source throughout release CI without persisting credentials", () => {
   const { jobs, permissions } = workflow("publisher-plan");
   const ci = workflow("pull-request-test");
   assert.deepEqual(permissions, {});
+  assert.equal(jobs.plan.steps[0].with.ref, "${{ job.workflow_sha }}");
+  assert.equal(jobs.plan.steps.at(-1).env.WORKFLOW_SHA, "${{ job.workflow_sha }}");
   assert.equal(ci.on.workflow_call.inputs.source_sha.default, "");
   assert.equal(jobs.test.with.source_sha, "${{ inputs.source_sha }}");
   for (const job of [jobs.unified, jobs.plan, ci.jobs.build, ci.jobs["test-and-lint"]]) {
@@ -138,4 +146,53 @@ test("checks out the approved source throughout release CI without persisting cr
     assert.equal(checkout.with.ref, "${{ inputs.source_sha }}");
     assert.equal(checkout.with["persist-credentials"], false);
   }
+});
+
+for (const lane of ["analytics", "unified"]) {
+  test(lane + " draft matches the exact version and changelog tree", async (t) => {
+    const { cwd, git, commit } = repository(t);
+    const unified = lane === "unified";
+    const directory = unified ? "unified/" : "";
+    const version = unified ? "2.1.1" : "1.10.1";
+    const history = unified ? "Unified history" : "Analytics history";
+    const sourceSha = commit(unified ? "unified/file" : "android/file", "change", "fix: release me");
+    const sourceTree = git("write-tree");
+    const plan = await planRelease({ cwd, lane, sourceSha, workflowSha, releaseType: unified ? "patch" : "auto" });
+    assert.equal(plan.schemaVersion, 1);
+    assert.equal(plan.repositoryId, 448411338);
+    assert.equal(plan.prepareWorkflowSha, workflowSha);
+    assert.equal(plan.version, version);
+    assert.deepEqual(plan.files, [directory + "gradle.properties", directory + "CHANGELOG.md"]);
+    assert.equal(git("write-tree"), sourceTree);
+    assert.equal(git("status", "--porcelain"), "");
+    writeFileSync(join(cwd, directory, "gradle.properties"), "VERSION_NAME=" + version + "\n");
+    writeFileSync(join(cwd, directory, "CHANGELOG.md"), plan.notes.trim() + "\n\n" + history + "\n");
+    git("add", ".");
+    assert.equal(git("write-tree"), plan.preparedTreeSha);
+  });
+}
+
+test("rejects a shallow source even if the latest release tag is reachable", async (t) => {
+  const { cwd, git, commit } = repository(t);
+  commit("README", "older change", "docs: initial");
+  git("tag", "-f", "v1.10.0");
+  const sourceSha = commit("android/file", "change", "fix: patch");
+  const shallow = mkdtempSync(join(tmpdir(), "shallow-plan-"));
+  t.after(() => rmSync(shallow, { force: true, recursive: true }));
+  git("clone", "--quiet", "--depth=2", "--no-local", cwd, shallow);
+  await assert.rejects(planRelease({ cwd: shallow, lane: "analytics", sourceSha, workflowSha }), /full source history/);
+});
+
+test("rejects symlinks and mutable workflow references", async (t) => {
+  const { cwd, git, commit } = repository(t);
+  const target = join(cwd, "other");
+  writeFileSync(target, "untouched");
+  rmSync(join(cwd, "CHANGELOG.md"));
+  symlinkSync(target, join(cwd, "CHANGELOG.md"));
+  const sourceSha = commit("android/file", "change", "fix: patch");
+  const input = { cwd, lane: "analytics", sourceSha, workflowSha };
+  await assert.rejects(planRelease({ ...input, workflowSha: "main" }), /full workflow SHA/);
+  await assert.rejects(planRelease(input), /regular version and changelog/);
+  assert.equal(readFileSync(target, "utf8"), "untouched");
+  assert.equal(git("status", "--porcelain"), "");
 });

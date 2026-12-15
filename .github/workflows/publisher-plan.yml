@@ -7,10 +7,6 @@ on:
         description: Exact commit at the tip of protected Kotlin main
         type: string
         required: true
-      workflow_sha:
-        description: Reviewed Kotlin revision containing this workflow and the planner
-        type: string
-        required: true
       lane:
         type: string
         required: true
@@ -28,7 +24,7 @@ jobs:
       - name: Require a valid lane and protected Kotlin main tip
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
-          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
           LANE: ${{ inputs.lane }}
           RELEASE_TYPE: ${{ inputs.release_type }}
         shell: bash
@@ -51,8 +47,8 @@ jobs:
       source_sha: ${{ inputs.source_sha }}
 
   unified:
-    needs: validate
-    if: inputs.lane == 'unified'
+    needs: plan
+    if: inputs.lane == 'unified' && needs.plan.outputs.version != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
@@ -66,28 +62,27 @@ jobs:
           distribution: temurin
       - name: Verify published Analytics dependency and unsigned local Unified candidate
         env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           analytics="$(sed -n 's/^analyticsAndroid = "\(.*\)"$/\1/p' unified/gradle/libs.versions.toml)"
           test -n "$analytics"
           curl -fsSI "https://repo.maven.apache.org/maven2/com/amplitude/analytics-android/$analytics/analytics-android-$analytics.pom"
-          version="$(sed -n 's/^VERSION_NAME=//p' unified/gradle.properties)-release-check-$SOURCE_SHA-SNAPSHOT"
-          ./gradlew :unified:publishToMavenLocal -PVERSION_NAME="$version" -PsignAllPublications=false \
+          ./gradlew :unified:publishToMavenLocal -PVERSION_NAME="$VERSION" -PsignAllPublications=false \
             -Dmaven.repo.local="$GITHUB_WORKSPACE/build/unified-release-maven"
-          ./gradlew unifiedReleaseTest -PunifiedVersion="$version"
+          ./gradlew unifiedReleaseTest -PunifiedVersion="$VERSION"
 
   plan:
-    needs: [test, unified]
-    if: >-
-      !cancelled() && needs.test.result == 'success' &&
-      (needs.unified.result == 'success' || (inputs.lane == 'analytics' && needs.unified.result == 'skipped'))
+    needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.preview.outputs.version }}
     steps:
       - name: Check out reviewed planner
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
           repository: amplitude/Amplitude-Kotlin
-          ref: ${{ inputs.workflow_sha }}
+          ref: ${{ job.workflow_sha }}
           path: tooling
           persist-credentials: false
       - name: Check out tested source and full tag history
@@ -104,10 +99,19 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: tooling
-      - name: Preview release version and notes
+      - name: Preview release edits
+        id: preview
         working-directory: source
         env:
           LANE: ${{ inputs.lane }}
           SOURCE_SHA: ${{ inputs.source_sha }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
           RELEASE_TYPE: ${{ inputs.release_type }}
-        run: node ../tooling/tools/semantic-release/publisher.mjs "$LANE" "$SOURCE_SHA" "$RELEASE_TYPE"
+        shell: bash
+        run: |
+          plan="$RUNNER_TEMP/preview.json"
+          node ../tooling/tools/semantic-release/publisher.mjs "$LANE" "$SOURCE_SHA" "$RELEASE_TYPE" "$WORKFLOW_SHA" > "$plan"
+          jq -r '"version=\(.version // "")"' "$plan" >> "$GITHUB_OUTPUT"
+          jq -r 'if .hasRelease then
+            "### Preview \(.tag)\nSource `\(.sourceSha)`\n\nWorkflow `\(.prepareWorkflowSha)`\n\nTree `\(.preparedTreeSha)`\n\n\(.files | join(", "))\n\n\(.notes)"
+          else "No \(.lane) release since \(.previousTag) at `\(.sourceSha)`." end' "$plan" >> "$GITHUB_STEP_SUMMARY"
