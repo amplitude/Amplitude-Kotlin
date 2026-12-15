@@ -3,10 +3,12 @@
 package com.amplitude.android.internal.locators
 
 import ComposeLayoutNodeBoundsHelper
+import android.view.View
 import androidx.compose.ui.node.LayoutNode
 import androidx.compose.ui.node.Owner
 import androidx.compose.ui.platform.InspectableValue
 import androidx.compose.ui.semantics.Role
+import com.amplitude.android.FrustrationAnalyticsUtils
 import com.amplitude.android.internal.GestureOwner
 import com.amplitude.android.internal.InteractionAction
 import com.amplitude.android.internal.ViewTarget
@@ -32,7 +34,15 @@ internal class ComposeViewTargetLocator(private val logger: Logger) : ViewTarget
         val root = this as? Owner ?: return null
 
         val queue: Queue<NodeMetadata> = ArrayDeque()
-        queue.add(NodeMetadata(root.root))
+        // AndroidComposeView is both a View and an Owner. Carry the flags, not the view.
+        val host = root as? View
+        queue.add(
+            NodeMetadata(
+                node = root.root,
+                ignoreRageClick = host != null && FrustrationAnalyticsUtils.isRageClickIgnored(host),
+                ignoreDeadClick = host != null && FrustrationAnalyticsUtils.isDeadClickIgnored(host),
+            ),
+        )
 
         // the final tag to return (can be null if no test tag is found)
         var targetTag: String? = null
@@ -54,6 +64,8 @@ internal class ComposeViewTargetLocator(private val logger: Logger) : ViewTarget
         while (queue.isNotEmpty()) {
             val metadata = queue.poll() ?: continue
             val node = metadata.node
+            var ignoreRage = metadata.ignoreRageClick
+            var ignoreDead = metadata.ignoreDeadClick
             var lastKnownTag = metadata.tag
             var lastKnownAccessibilityLabel = metadata.accessibilityLabel
 
@@ -71,8 +83,8 @@ internal class ComposeViewTargetLocator(private val logger: Logger) : ViewTarget
 
                     // Check for Amplitude frustration analytics configuration
                     if (modifier is AmpFrustrationIgnoreElement) {
-                        ignoreRageClick = modifier.ignoreRageClick
-                        ignoreDeadClick = modifier.ignoreDeadClick
+                        ignoreRage = ignoreRage || modifier.ignoreRageClick
+                        ignoreDead = ignoreDead || modifier.ignoreDeadClick
                     }
 
                     val inspectable = modifier as? InspectableValue
@@ -152,6 +164,8 @@ internal class ComposeViewTargetLocator(private val logger: Logger) : ViewTarget
 
                 if (nodeGestures.isNotEmpty() && targetType == ViewTarget.Type.Clickable) {
                     foundClickableElement = true
+                    ignoreRageClick = ignoreRage
+                    ignoreDeadClick = ignoreDead
                     targetTag = lastKnownTag // can be null if no test tag is found
                     targetAccessibilityLabel = lastKnownAccessibilityLabel // can be null
                     gestureOwners +=
@@ -165,7 +179,7 @@ internal class ComposeViewTargetLocator(private val logger: Logger) : ViewTarget
             }
             // Inherit metadata only from ancestors, never from previously visited siblings.
             for (child in node.zSortedChildren.asMutableList()) {
-                queue.add(NodeMetadata(child, lastKnownTag, lastKnownAccessibilityLabel))
+                queue.add(NodeMetadata(child, lastKnownTag, lastKnownAccessibilityLabel, ignoreRage, ignoreDead))
             }
         }
 
@@ -194,6 +208,8 @@ internal class ComposeViewTargetLocator(private val logger: Logger) : ViewTarget
         val node: LayoutNode,
         val tag: String? = null,
         val accessibilityLabel: String? = null,
+        val ignoreRageClick: Boolean = false,
+        val ignoreDeadClick: Boolean = false,
     )
 
     private fun InspectableValue.hasLongClickHandler(): Boolean = inspectableElements.any { it.name == "onLongClick" && it.value != null }

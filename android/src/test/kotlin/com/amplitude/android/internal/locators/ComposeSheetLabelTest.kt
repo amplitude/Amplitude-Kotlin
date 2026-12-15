@@ -3,6 +3,8 @@
 package com.amplitude.android.internal.locators
 
 import ComposeLayoutNodeBoundsHelper
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.runtime.collection.mutableVectorOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ModifierInfo
@@ -11,6 +13,7 @@ import androidx.compose.ui.node.Owner
 import androidx.compose.ui.platform.InspectableValue
 import androidx.compose.ui.platform.ValueElement
 import com.amplitude.android.internal.ViewTarget
+import com.amplitude.android.internal.compose.AmpFrustrationIgnoreElement
 import com.amplitude.android.internal.gestures.GestureActions
 import com.amplitude.android.internal.resolvedFor
 import com.amplitude.common.Logger
@@ -21,6 +24,7 @@ import io.mockk.unmockkAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
@@ -91,8 +95,31 @@ class ComposeSheetLabelTest {
         assertEquals("Follow user", resolved?.accessibilityLabel)
     }
 
-    private fun locate(root: LayoutNode, gesture: String): ViewTarget? {
-        val owner = mockk<Owner>()
+    @Test
+    fun `compose target combines host parent exclusions with its own modifier`() {
+        val parent = mockk<ViewGroup>()
+        every { parent.parent } returns null
+        every { parent.getTag(any<Int>()) } returns null
+        every { parent.getTag("amplitude_ignore_rage_click".hashCode()) } returns true
+        val host = mockk<View>(moreInterfaces = arrayOf(Owner::class))
+        every { host.getTag(any<Int>()) } returns null
+        every { host.parent } returns parent
+        val button = node(modifier("clickable"), AmpFrustrationIgnoreElement(false, true))
+        val target = locate(button, "clickable", host as Owner)
+        assertEquals(true, target?.isIgnoredForFrustration)
+    }
+
+    @Test
+    fun `compose flags follow ancestors without leaking from siblings`() {
+        val sibling = node(AmpFrustrationIgnoreElement(false, true))
+        val button = node(modifier("clickable"))
+        val group = node(AmpFrustrationIgnoreElement(true, false), children = arrayOf(button))
+        val hit = locate(node(children = arrayOf(sibling, group)), "clickable")
+        assertEquals(true, hit?.ampIgnoreRageClick)
+        assertEquals(false, hit?.ampIgnoreDeadClick)
+    }
+
+    private fun locate(root: LayoutNode, gesture: String, owner: Owner = mockk()): ViewTarget? {
         every { owner.root } returns root
         val target = with(ComposeViewTargetLocator(mockk<Logger>(relaxed = true))) {
             owner.locate(10f to 10f, ViewTarget.Type.Clickable)
