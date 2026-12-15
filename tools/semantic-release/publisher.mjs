@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { prepare as updateChangelog } from "@semantic-release/changelog";
 import semver from "semver";
@@ -49,7 +49,7 @@ function commitsSince(cwd, sha) {
 }
 
 // Read the full source tree into a disposable index. Only the two release files need a checkout.
-async function previewEdits(cwd, sourceSha, directory, nextRelease, changelog) {
+async function previewEdits(cwd, sourceSha, directory, nextRelease, changelog, draftDir) {
   const files = ["gradle.properties", "CHANGELOG.md"].map((file) => join(directory, file));
   const scratch = await mkdtemp(join(tmpdir(), "kotlin-preview-"));
   try {
@@ -64,6 +64,13 @@ async function previewEdits(cwd, sourceSha, directory, nextRelease, changelog) {
     await updateVersion({}, context);
     await updateChangelog(changelog, context);
     git(scratch, "add", "--", ...files);
+    if (draftDir) {
+      for (const path of files) {
+        const target = join(draftDir, path);
+        await mkdir(dirname(target), { recursive: true });
+        await copyFile(join(scratch, path), target);
+      }
+    }
     return { files, preparedTreeSha: git(scratch, "write-tree") };
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -71,7 +78,7 @@ async function previewEdits(cwd, sourceSha, directory, nextRelease, changelog) {
 }
 
 // Invoke the release hooks directly. Even a semantic-release dry run checks push access.
-export async function planRelease({ cwd, sourceSha, workflowSha, lane, releaseType = "auto" }) {
+export async function planRelease({ cwd, sourceSha, workflowSha, lane, releaseType = "auto", draftDir }) {
   const fullSha = /^[0-9a-f]{40}$/;
   if (!fullSha.test(workflowSha)) throw new Error("Expected a full workflow SHA");
   if (!fullSha.test(sourceSha) || git(cwd, "rev-parse", "HEAD") !== sourceSha) {
@@ -125,12 +132,13 @@ export async function planRelease({ cwd, sourceSha, workflowSha, lane, releaseTy
   if (git(cwd, "tag", "--list", tag)) throw new Error("Release tag already exists: " + tag);
   const nextRelease = { version, gitTag: tag, gitHead: sourceSha };
   const notes = await generateNotes(rules, { ...context, nextRelease });
-  const edits = await previewEdits(cwd, sourceSha, directory, { ...nextRelease, notes }, changelog);
+  const edits = await previewEdits(cwd, sourceSha, directory, { ...nextRelease, notes }, changelog, draftDir);
   return { ...plan, ...edits, type, version, tag, notes };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [, , lane, sourceSha, releaseType, workflowSha] = process.argv;
-  const plan = await planRelease({ cwd: process.cwd(), lane, sourceSha, releaseType, workflowSha });
+  const [, , lane, sourceSha, releaseType, workflowSha, draftDir] = process.argv;
+  const plan = await planRelease({ cwd: process.cwd(), lane, sourceSha, releaseType, workflowSha, draftDir });
+  if (plan.hasRelease && draftDir) await writeFile(join(draftDir, "plan.json"), JSON.stringify(plan));
   console.log(JSON.stringify(plan));
 }
