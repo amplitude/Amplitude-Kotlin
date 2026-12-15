@@ -1,0 +1,113 @@
+name: Plan Kotlin release
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact commit at the tip of protected Kotlin main
+        type: string
+        required: true
+      workflow_sha:
+        description: Reviewed Kotlin revision containing this workflow and the planner
+        type: string
+        required: true
+      lane:
+        type: string
+        required: true
+      release_type:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a valid lane and protected Kotlin main tip
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          LANE: ${{ inputs.lane }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
+        shell: bash
+        run: |
+          if [[ ! "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ || ! "$WORKFLOW_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "::error::Source and workflow must be full commit SHAs"
+            exit 1
+          fi
+          case "$LANE/$RELEASE_TYPE" in
+            analytics/auto|unified/patch|unified/minor|unified/major) ;;
+            *) echo "::error::Invalid lane or release type"; exit 1 ;;
+          esac
+          curl -fsS --max-time 30 https://api.github.com/repos/amplitude/Amplitude-Kotlin/branches/main |
+            jq -e --arg sha "$SOURCE_SHA" '.name == "main" and .protected == true and .commit.sha == $sha'
+
+  test:
+    needs: validate
+    uses: ./.github/workflows/pull-request-test.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+
+  unified:
+    needs: validate
+    if: inputs.lane == 'unified'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          repository: amplitude/Amplitude-Kotlin
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          java-version: '21'
+          distribution: temurin
+      - name: Verify published Analytics dependency and unsigned local Unified candidate
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          analytics="$(sed -n 's/^analyticsAndroid = "\(.*\)"$/\1/p' unified/gradle/libs.versions.toml)"
+          test -n "$analytics"
+          curl -fsSI "https://repo.maven.apache.org/maven2/com/amplitude/analytics-android/$analytics/analytics-android-$analytics.pom"
+          version="$(sed -n 's/^VERSION_NAME=//p' unified/gradle.properties)-release-check-$SOURCE_SHA-SNAPSHOT"
+          ./gradlew :unified:publishToMavenLocal -PVERSION_NAME="$version" -PsignAllPublications=false \
+            -Dmaven.repo.local="$GITHUB_WORKSPACE/build/unified-release-maven"
+          ./gradlew unifiedReleaseTest -PunifiedVersion="$version"
+
+  plan:
+    needs: [test, unified]
+    if: >-
+      !cancelled() && needs.test.result == 'success' &&
+      (needs.unified.result == 'success' || (inputs.lane == 'analytics' && needs.unified.result == 'skipped'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out reviewed planner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          repository: amplitude/Amplitude-Kotlin
+          ref: ${{ inputs.workflow_sha }}
+          path: tooling
+          persist-credentials: false
+      - name: Check out tested source and full tag history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          repository: amplitude/Amplitude-Kotlin
+          ref: ${{ inputs.source_sha }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: tooling
+      - name: Preview release version and notes
+        working-directory: source
+        env:
+          LANE: ${{ inputs.lane }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
+        run: node ../tooling/tools/semantic-release/publisher.mjs "$LANE" "$SOURCE_SHA" "$RELEASE_TYPE"
