@@ -9,6 +9,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import androidx.test.core.app.ApplicationProvider
+import com.amplitude.android.FrustrationAnalyticsUtils
 import com.amplitude.android.internal.ViewHierarchyScanner.findTarget
 import com.amplitude.android.internal.ViewTarget
 import com.amplitude.android.internal.gestures.GestureActions
@@ -107,6 +108,47 @@ class DeclaredGestureTargetTest {
         val hit = scrollView.layoutAndFindTarget(slider)
 
         assertSame(slider, hit?.resolvedFor(GestureActions.PAN)?.view)
+    }
+
+    @Test
+    fun `nested targets combine ignore flags without suppressing ordinary taps`() {
+        val root = FrameLayout(context)
+        val group = FrameLayout(context)
+        val child = Button(context)
+        root.addView(group)
+        group.addView(child)
+        group.layout(0, 0, 200, 200)
+        FrustrationAnalyticsUtils.ignoreFrustrationAnalytics(root, deadClick = false)
+        val partial = requireNotNull(root.layoutAndFindTarget(child))
+        assertTrue(partial.ampIgnoreRageClick)
+        assertFalse(partial.ampIgnoreDeadClick)
+        assertFalse(FrustrationAnalyticsUtils.isViewIgnored(child))
+
+        FrustrationAnalyticsUtils.ignoreFrustrationAnalytics(group, rageClick = false)
+        FrustrationAnalyticsUtils.ignoreFrustrationAnalytics(child, rageClick = false, deadClick = false)
+        val hit = requireNotNull(root.layoutAndFindTarget(child))
+        assertTrue(hit.isIgnoredForFrustration)
+        assertSame(child, hit.resolvedFor(GestureActions.TOUCH)?.view)
+        FrustrationAnalyticsUtils.unignoreView(child)
+        assertTrue(FrustrationAnalyticsUtils.isViewIgnored(child))
+    }
+
+    @Test
+    fun `ignore flags follow the live parent and do not affect siblings`() {
+        val parent = FrameLayout(context)
+        val child = Button(context)
+        FrustrationAnalyticsUtils.ignoreFrustrationAnalytics(parent)
+        parent.addView(child)
+        assertTrue(requireNotNull(parent.layoutAndFindTarget(child)).isIgnoredForFrustration)
+        parent.removeView(child)
+        assertFalse(FrustrationAnalyticsUtils.isViewIgnored(child))
+
+        val other = FrameLayout(context)
+        other.addView(child)
+        other.addView(parent)
+        val hit = requireNotNull(other.layoutAndFindTarget(child))
+        assertFalse(hit.ampIgnoreDeadClick)
+        assertFalse(hit.ampIgnoreRageClick)
     }
 
     private fun View.layoutAndFindTarget(child: View): ViewTarget? {

@@ -7,6 +7,7 @@ import android.widget.CompoundButton
 import android.widget.LinearLayout
 import android.widget.Switch
 import androidx.core.view.isVisible
+import com.amplitude.android.FrustrationAnalyticsUtils
 import com.amplitude.android.internal.GestureOwner
 import com.amplitude.android.internal.InteractionAction
 import com.amplitude.android.internal.ViewResourceUtils.resourceIdWithFallback
@@ -91,9 +92,6 @@ internal class AndroidViewTargetLocator : ViewTargetLocator {
         val text = (this as? Button)?.text?.toString()
         val accessibilityLabel = contentDescription?.toString()
 
-        // Read frustration analytics settings from programmatic tags (and Compose)
-        val frustrationSettings = readFrustrationAttributes()
-
         return ViewTarget(
             this,
             className,
@@ -103,8 +101,8 @@ internal class AndroidViewTargetLocator : ViewTargetLocator {
             accessibilityLabel,
             SOURCE,
             hierarchy,
-            ampIgnoreRageClick = frustrationSettings.ignoreRageClick,
-            ampIgnoreDeadClick = frustrationSettings.ignoreDeadClick,
+            ampIgnoreRageClick = FrustrationAnalyticsUtils.isRageClickIgnored(this),
+            ampIgnoreDeadClick = FrustrationAnalyticsUtils.isDeadClickIgnored(this),
         ).apply {
             val tapAction =
                 if (this@createViewTarget is CompoundButton) {
@@ -124,34 +122,6 @@ internal class AndroidViewTargetLocator : ViewTargetLocator {
                 )
             interactionAction = tapAction
         }
-    }
-
-    /**
-     * Data class to hold frustration analytics settings
-     */
-    private data class FrustrationSettings(
-        val ignoreRageClick: Boolean = false,
-        val ignoreDeadClick: Boolean = false,
-    )
-
-    /**
-     * Reads frustration analytics settings from programmatic tags.
-     */
-    private fun View.readFrustrationAttributes(): FrustrationSettings {
-        // Private keys for programmatic ignore flags (must match FrustrationAnalyticsUtils)
-        val ignoreRageClickKey = "amplitude_ignore_rage_click".hashCode()
-        val ignoreDeadClickKey = "amplitude_ignore_dead_click".hashCode()
-        val ignoreFrustrationKey = "amplitude_ignore_frustration".hashCode()
-
-        // Check for programmatically set flags
-        val programmaticIgnoreRage = getTag(ignoreRageClickKey) as? Boolean ?: false
-        val programmaticIgnoreDead = getTag(ignoreDeadClickKey) as? Boolean ?: false
-        val programmaticIgnoreAll = getTag(ignoreFrustrationKey) as? Boolean ?: false
-
-        return FrustrationSettings(
-            ignoreRageClick = programmaticIgnoreRage || programmaticIgnoreAll,
-            ignoreDeadClick = programmaticIgnoreDead || programmaticIgnoreAll,
-        )
     }
 
     private fun View.touchWithinBounds(position: Pair<Float, Float>): Boolean {

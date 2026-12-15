@@ -76,7 +76,9 @@ public object FrustrationAnalyticsUtils {
     private val IGNORE_FRUSTRATION_KEY = "amplitude_ignore_frustration".hashCode()
 
     /**
-     * Marks an Android View to be ignored for frustration analytics.
+     * Marks an Android View and its descendants to be ignored for frustration analytics.
+     * Each flag applies independently. Clearing a flag on a child cannot override a parent.
+     * Flags are evaluated on the live View hierarchy when an interaction occurs.
      *
      * @param view The view to mark as ignored
      * @param rageClick Whether to ignore rage click detection (default: true)
@@ -94,35 +96,25 @@ public object FrustrationAnalyticsUtils {
         return view
     }
 
-    /**
-     * Checks if an Android View is marked to be ignored for frustration analytics.
-     */
-    public fun isViewIgnored(view: View): Boolean {
-        val ignoreAll = view.getTag(IGNORE_FRUSTRATION_KEY) as? Boolean ?: false
-        return ignoreAll
+    /** Returns whether both kinds of frustration click are ignored on this view. */
+    public fun isViewIgnored(view: View): Boolean = isRageClickIgnored(view) && isDeadClickIgnored(view)
+
+    /** Checks for a rage click exclusion on the view or an enclosing view. */
+    public fun isRageClickIgnored(view: View): Boolean = hasIgnoreFlag(view, IGNORE_RAGE_CLICK_KEY)
+
+    /** Checks for a dead click exclusion on the view or an enclosing view. */
+    public fun isDeadClickIgnored(view: View): Boolean = hasIgnoreFlag(view, IGNORE_DEAD_CLICK_KEY)
+
+    private fun hasIgnoreFlag(view: View, key: Int): Boolean {
+        var current: View? = view
+        while (current != null) {
+            if (current.getTag(key) == true || current.getTag(IGNORE_FRUSTRATION_KEY) == true) return true
+            current = current.parent as? View
+        }
+        return false
     }
 
-    /**
-     * Checks if an Android View is marked to be ignored for rage click detection.
-     */
-    public fun isRageClickIgnored(view: View): Boolean {
-        val ignoreAll = view.getTag(IGNORE_FRUSTRATION_KEY) as? Boolean ?: false
-        val ignoreRage = view.getTag(IGNORE_RAGE_CLICK_KEY) as? Boolean ?: false
-        return ignoreAll || ignoreRage
-    }
-
-    /**
-     * Checks if an Android View is marked to be ignored for dead click detection.
-     */
-    public fun isDeadClickIgnored(view: View): Boolean {
-        val ignoreAll = view.getTag(IGNORE_FRUSTRATION_KEY) as? Boolean ?: false
-        val ignoreDead = view.getTag(IGNORE_DEAD_CLICK_KEY) as? Boolean ?: false
-        return ignoreAll || ignoreDead
-    }
-
-    /**
-     * Removes the ignore marker from an Android View.
-     */
+    /** Removes this view's own markers. Any exclusions inherited from parents still apply. */
     public fun unignoreView(view: View): View {
         view.setTag(IGNORE_RAGE_CLICK_KEY, null)
         view.setTag(IGNORE_DEAD_CLICK_KEY, null)
