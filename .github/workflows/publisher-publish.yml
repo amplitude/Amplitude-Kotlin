@@ -7,6 +7,7 @@ on:
       release_pr: { type: string, required: true }
       prepare_run_id: { type: string, required: true }
       merge_sha: { type: string, required: true }
+      stage: { type: boolean, default: true }
     outputs:
       release: { value: '${{ jobs.verify.outputs.release }}' }
       artifact_id: { value: '${{ jobs.build.outputs.artifact_id }}' }
@@ -53,6 +54,7 @@ jobs:
 
   build:
     needs: verify
+    if: inputs.stage
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:

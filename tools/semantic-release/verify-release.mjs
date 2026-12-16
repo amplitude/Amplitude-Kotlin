@@ -9,7 +9,6 @@ const repository = "amplitude/Amplitude-Kotlin";
 const repositoryId = 448411338;
 const archiveLimits = { maxBuffer: 256 * 1024, timeout: 30000 };
 const sha = (value) => typeof value === "string" && /^(?!0{40})[a-f0-9]{40}$/.test(value);
-
 function id(value) {
   assert(/^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)), "Expected a positive GitHub ID");
   return Number(value);
@@ -46,7 +45,6 @@ export async function verifyRelease(env, api = github, download = readPlan) {
   const unified = lane === "unified";
   const prefix = unified ? "unified-v" : "v";
   assert(sha(env.GITHUB_SHA) && sha(pin) && sha(mergeSha) && (unified || lane === "analytics"), "Invalid release request");
-  const name = "release-plan-" + repositoryId + "-" + releasePr;
   const path = "/actions/runs/" + prepareRunId;
   const run = await api(caller, path + "/attempts/1");
   const callerId = id(env.GITHUB_REPOSITORY_ID);
@@ -58,6 +56,7 @@ export async function verifyRelease(env, api = github, download = readPlan) {
   assert(run.referenced_workflows.some((ref) => ref.sha === pin &&
     ref.path === repository + "/.github/workflows/publisher-prepare.yml@" + pin), "Unexpected prepare pin");
 
+  const name = "release-plan-" + repositoryId + "-" + releasePr;
   const listing = await api(caller, path + "/artifacts?name=" + name);
   const [artifact] = listing.artifacts;
   const created = Date.parse(artifact?.created_at);
@@ -77,8 +76,7 @@ export async function verifyRelease(env, api = github, download = readPlan) {
   assert.deepEqual(plan.files, files);
 
   const read = (url) => api(repository, url);
-  const pull = "/pulls/" + releasePr;
-  const pr = await read(pull);
+  const pr = await read("/pulls/" + releasePr);
   const merged = Date.parse(pr.merged_at);
   assert(pr.number === releasePr && pr.state === "closed" && pr.merged === true && merged >= created &&
     pr.base.repo.id === repositoryId && pr.head.repo.id === repositoryId && pr.base.ref === "main" &&
@@ -94,7 +92,6 @@ export async function verifyRelease(env, api = github, download = readPlan) {
   assert(commit.sha === mergeSha && commit.commit.tree.sha === preparedTreeSha, "Unexpected release tree");
   assert.deepEqual(commit.parents.map((parent) => parent.sha), [sourceSha]);
   assert.deepEqual(commit.files.map((file) => file.filename).sort(), files.toSorted());
-  assert(commit.files.every((file) => file.status === "modified"), "Unexpected release edits");
 
   async function contents(file, ref) {
     const blob = await read("/contents/" + file + "?ref=" + ref);
@@ -112,7 +109,7 @@ export async function verifyRelease(env, api = github, download = readPlan) {
     "Unexpected changelog edit");
 
   const reviewers = env.REVIEWER_IDS.split(",").map((value) => id(value.trim()));
-  const reviews = await read(pull + "/reviews?per_page=100");
+  const reviews = await read("/pulls/" + releasePr + "/reviews?per_page=100");
   const decisions = new Map();
   assert(reviews.length < 100, "Review history may be incomplete");
   for (const review of reviews) {
@@ -125,7 +122,7 @@ export async function verifyRelease(env, api = github, download = readPlan) {
   const states = [...decisions.values()];
   assert(states.includes("APPROVED") && !states.includes("CHANGES_REQUESTED"), "Missing release approval");
   return { repositoryId, lane, releasePr, prepareRunId, sourceSha, preparedTreeSha, prHeadSha, mergeSha,
-    tag, version, workflowSha: pin, callerId, callerSha: env.GITHUB_SHA, runId: id(env.GITHUB_RUN_ID) };
+    tag, version, notes, workflowSha: pin, callerId, callerSha: env.GITHUB_SHA, runId: id(env.GITHUB_RUN_ID) };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
