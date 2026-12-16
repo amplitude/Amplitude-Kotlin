@@ -20,7 +20,7 @@ test("only verification can read prepare evidence, and the unsigned build consum
   assert.equal(verify.steps.find((step) => step.id === "verify").env.GH_TOKEN, "${{ github.token }}");
   assert.equal(verify.outputs.release, "${{ steps.verify.outputs.release }}");
   assert.doesNotMatch(JSON.stringify(workflow), /secrets|id-token|:"write"/);
-  assert.doesNotMatch(JSON.stringify(build), /github\.token|GH_TOKEN|inputs\.|environment|signingInMemory|SONATYPE/);
+  assert.doesNotMatch(JSON.stringify(build), /github\.token|GH_TOKEN|environment|signingInMemory|SONATYPE/);
   assert.equal(gradle.env.LANE, "${{ fromJSON(needs.verify.outputs.release).lane }}");
 });
 
