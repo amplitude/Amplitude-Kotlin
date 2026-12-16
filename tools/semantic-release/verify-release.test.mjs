@@ -92,7 +92,7 @@ for (const lane of ["analytics", "unified"]) {
     const release = await verify();
     assert.deepEqual(release, {
       repositoryId, lane, sourceSha, preparedTreeSha, prHeadSha, mergeSha, workflowSha: pin, releasePr: 14,
-      prepareRunId: 13, callerId: 11, callerSha: later, runId: 12, version: "1.2.0", tag: plan.tag,
+      prepareRunId: 13, callerId: 11, callerSha: later, runId: 12, version: "1.2.0", tag: plan.tag, notes: plan.notes,
     });
     main.commit.sha = later;
     assert.deepEqual(await verify(), release);
