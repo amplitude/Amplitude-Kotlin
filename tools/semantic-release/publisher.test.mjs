@@ -215,3 +215,23 @@ test("rejects symlinks and mutable workflow references", async (t) => {
   assert.equal(readFileSync(target, "utf8"), "untouched");
   assert.equal(git("status", "--porcelain"), "");
 });
+
+
+test("requires a receipt status from the trusted app on the release PR head", () => {
+  const ci = workflow("pull-request-test");
+  const prepare = workflow("publisher-prepare").jobs.prepare;
+  assert.match(prepare.if, /github.run_attempt == '1'/);
+  const status = prepare.steps.at(-1);
+  assert.equal(status.env.PR_HEAD, "${{ steps.release.outputs.pr_head }}");
+  assert.match(status.run, /context=kotlin-release-prepared/);
+  assert.match(prepare.steps.at(-2).uses, /^actions\/upload-artifact@/);
+  const gate = ci.jobs.build.steps.find((step) => step.name?.startsWith("Require the trusted prepare receipt"));
+  assert.equal(gate.env.PR_HEAD, "${{ github.event.pull_request.head.sha }}");
+  const env = { PATH: process.env.PATH, PR_HEAD: "a".repeat(40), PREPARE_BOT_ID: "2" };
+  const check = (id, state) => spawnSync("bash", ["-eo", "pipefail", "-c", 'response=$(cat); gh() { printf "%s" "$response"; }; sleep() { :; };\n' + gate.run], {
+    env, input: JSON.stringify([{ context: "kotlin-release-prepared", creator: { id }, state }]),
+  }).status;
+  assert.equal(check(2, "success"), 0);
+  assert.equal(check(3, "success"), 1);
+  assert.equal(check(2, "pending"), 1);
+});
