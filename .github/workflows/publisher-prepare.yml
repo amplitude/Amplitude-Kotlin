@@ -29,7 +29,7 @@ jobs:
 
   prepare:
     needs: draft
-    if: needs.draft.outputs.draft_artifact_id != ''
+    if: github.run_attempt == '1' && needs.draft.outputs.draft_artifact_id != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: kotlin-release-prepare
@@ -81,3 +81,11 @@ jobs:
           path: ${{ runner.temp }}/release-plan.json
           if-no-files-found: error
           retention-days: 30
+
+      - name: Confirm release preparation on the PR head
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PR_HEAD: ${{ steps.release.outputs.pr_head }}
+        run: |
+          gh api "repos/amplitude/Amplitude-Kotlin/statuses/$PR_HEAD" \
+            -f state=success -f context=kotlin-release-prepared

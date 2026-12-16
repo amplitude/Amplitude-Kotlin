@@ -110,5 +110,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { SOURCE_SHA: sourceSha, WORKFLOW_SHA: workflowSha, LANE: lane, GITHUB_OUTPUT } = process.env;
   const plan = await prepareReleasePr({ draftDir, sourceSha, workflowSha, lane });
   await writeFile(planFile, JSON.stringify(plan));
-  await appendFile(GITHUB_OUTPUT, "release_pr=" + plan.releasePr + "\n");
+  await appendFile(GITHUB_OUTPUT, `release_pr=${plan.releasePr}\npr_head=${plan.prHeadSha}\n`);
 }
