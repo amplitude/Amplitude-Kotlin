@@ -92,7 +92,7 @@ export async function verifyRelease(env, api = github, download = readPlan) {
   assert(commit.sha === mergeSha && commit.commit.tree.sha === preparedTreeSha, "Unexpected release tree");
   assert.deepEqual(commit.parents.map((parent) => parent.sha), [sourceSha]);
   assert.deepEqual(commit.files.map((file) => file.filename).sort(), files.toSorted());
-
+  assert(commit.files.every((file) => file.status === "modified"), "Unexpected release edits");
   async function contents(file, ref) {
     const blob = await read("/contents/" + file + "?ref=" + ref);
     assert(blob.encoding === "base64" && blob.content, "Missing release content");
