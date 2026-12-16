@@ -124,7 +124,9 @@ export async function planRelease({ cwd, sourceSha, workflowSha, lane, releaseTy
   const tag = prefix + version;
   if (git(cwd, "tag", "--list", tag)) throw new Error("Release tag already exists: " + tag);
   const nextRelease = { version, gitTag: tag, gitHead: sourceSha };
-  const notes = await generateNotes(rules, { ...context, nextRelease });
+  const date = new Date(Number(git(cwd, "show", "-s", "--format=%ct", sourceSha)) * 1000).toISOString().slice(0, 10);
+  const notes = (await generateNotes(rules, { ...context, nextRelease }))
+    .replace(/^(#+ [^\n]*?) \(\d{4}-\d{2}-\d{2}\)/, "$1 (" + date + ")");
   const edits = await previewEdits(cwd, sourceSha, directory, { ...nextRelease, notes }, changelog);
   return { ...plan, ...edits, type, version, tag, notes };
 }

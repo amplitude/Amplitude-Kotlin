@@ -14,12 +14,12 @@ function repository(t) {
   const cwd = mkdtempSync(join(tmpdir(), "release-plan-"));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
   const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
-    cwd, encoding: "utf8",
+    cwd, encoding: "utf8", env: { ...process.env, GIT_COMMITTER_DATE: "2024-01-01T00:00:00Z" },
   }).trim();
   const commit = (path, contents, message) => {
     writeFileSync(join(cwd, path), contents);
     git("add", ".");
-    git("commit", "--no-gpg-sign", "-qm", message);
+    git("commit", "--no-gpg-sign", "--date=2024-01-01T00:00:00Z", "-qm", message);
     return git("rev-parse", "HEAD");
   };
 
@@ -50,6 +50,7 @@ test("previews independent versions and notes without changing source or refs", 
   const analytics = await planRelease({ cwd, workflowSha, sourceSha, lane: "analytics" });
   assert.equal(analytics.sourceSha, sourceSha);
   assert.equal(analytics.tag, "v1.11.0");
+  assert.match(analytics.notes.split("\n")[0], /\(2024-01-01\)$/);
   assert.match(analytics.notes, /analytics feature/);
   assert.doesNotMatch(analytics.notes, /wrapper change/);
 
