@@ -21,6 +21,7 @@ on:
       draft_artifact_id:
         value: ${{ jobs.plan.outputs.draft_artifact_id }}
 
+# Checkouts only read this public repository, so the token needs no contents permission.
 permissions: {}
 
 jobs:
@@ -44,6 +45,7 @@ jobs:
             analytics/auto|unified/patch|unified/minor|unified/major) ;;
             *) echo "::error::Invalid lane or release type"; exit 1 ;;
           esac
+          # Public data, so no token. A rate limit stops the run before any release write.
           curl -fsS --max-time 30 https://api.github.com/repos/amplitude/Amplitude-Kotlin/branches/main |
             jq -e --arg sha "$SOURCE_SHA" '.name == "main" and .protected == true and .commit.sha == $sha'
 
