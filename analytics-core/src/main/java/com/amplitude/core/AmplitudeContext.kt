@@ -180,7 +180,7 @@ public open class AmplitudeContext
                         apiKey = apiKey,
                         serverZone = serverZone,
                         instanceName = storageNamespace,
-                        storageDirectory = storageDirectory,
+                        storageDirectory = lazyOf(storageDirectory),
                         logger = logger,
                         coroutineScope = coroutineScope,
                         networkIODispatcher = Dispatchers.IO,

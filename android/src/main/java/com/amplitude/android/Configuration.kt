@@ -169,7 +169,10 @@ public open class Configuration(
         this.defaultTracking = defaultTracking
     }
 
-    private var storageDirectory: File? = null
+    private val storageDirectory: Lazy<File> = lazy {
+        val root = context.getDir("amplitude", Context.MODE_PRIVATE)
+        File(root, "${context.packageName}/$instanceName/analytics/").apply { mkdirs() }
+    }
 
     // A backing property to store the autocapture options. Any changes to `trackingSessionEvents`
     // or the `defaultTracking` options will be reflected in this property.
@@ -206,12 +209,5 @@ public open class Configuration(
         _autocapture = autocaptureOptions
     }
 
-    internal fun getStorageDirectory(): File {
-        if (storageDirectory == null) {
-            val dir = context.getDir("amplitude", Context.MODE_PRIVATE)
-            storageDirectory = File(dir, "${context.packageName}/$instanceName/analytics/")
-            storageDirectory?.mkdirs()
-        }
-        return storageDirectory!!
-    }
+    internal fun getStorageDirectory(): File = storageDirectory.value
 }

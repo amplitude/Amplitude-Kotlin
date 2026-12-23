@@ -33,7 +33,7 @@ import java.io.OutputStreamWriter
  *   - events.log (newline-delimited JSON)
  */
 internal class DiagnosticsStorage(
-    private val storageDirectory: File,
+    private val storageDirectory: Lazy<File>,
     instanceName: String,
     private val sessionStartAt: String,
     private val logger: Logger,
@@ -428,7 +428,7 @@ internal class DiagnosticsStorage(
     }
 
     private fun instanceDirectory(): File {
-        return File(File(storageDirectory, STORAGE_PREFIX), sanitizedInstance)
+        return File(File(storageDirectory.value, STORAGE_PREFIX), sanitizedInstance)
     }
 
     private fun ensureDirectoryExists(directory: File) {

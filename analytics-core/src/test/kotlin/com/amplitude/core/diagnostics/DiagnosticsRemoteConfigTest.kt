@@ -136,7 +136,7 @@ class DiagnosticsRemoteConfigTest {
             apiKey = "test-api-key",
             serverZone = ServerZone.US,
             instanceName = "test-instance",
-            storageDirectory = storageDir,
+            storageDirectory = lazyOf(storageDir),
             logger = logger,
             coroutineScope = CoroutineScope(Dispatchers.Default),
             networkIODispatcher = Dispatchers.IO,

@@ -179,6 +179,7 @@ public open class Amplitude internal constructor(
                 // Read before taking the ownership lock below, which ANR setup runs under.
                 crashTrackingRemoteConfig.loadPreviousRunDecision()
                 // Client construction can touch disk. Keep it outside the process-wide ownership lock.
+                storage
                 val remoteConfigClient = remoteConfigClient
                 val diagnosticsClient = diagnosticsClient
                 // No suspension between checking ownership, claiming the file, and recording it.

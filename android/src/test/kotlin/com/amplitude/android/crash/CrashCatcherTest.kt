@@ -2,12 +2,12 @@ package com.amplitude.android.crash
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.amplitude.core.remoteconfig.RemoteConfigClient
 import com.amplitude.core.RestrictedAmplitudeFeature
+import com.amplitude.core.remoteconfig.RemoteConfigClient
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.slot
 import io.mockk.mockkConstructor
+import io.mockk.slot
 import io.mockk.unmockkConstructor
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -173,7 +173,8 @@ class CrashCatcherTest {
         )
         assertTrue(store.isEnabled())
         Thread.getDefaultUncaughtExceptionHandler()!!.uncaughtException(
-            Thread.currentThread(), RuntimeException("current launch"),
+            Thread.currentThread(),
+            RuntimeException("current launch"),
         )
         assertNull(catcher.consumePreviousCrash())
         assertEquals(1, forwarded)
@@ -181,7 +182,8 @@ class CrashCatcherTest {
         val nextConfig = CrashTrackingRemoteConfig("1.8.0", store)
         val nextCatcher = createCrashCatcher(nextConfig)
         Thread.getDefaultUncaughtExceptionHandler()!!.uncaughtException(
-            Thread.currentThread(), RuntimeException("next launch"),
+            Thread.currentThread(),
+            RuntimeException("next launch"),
         )
         assertTrue(nextCatcher.consumePreviousCrash()!!.contains("next launch"))
         assertEquals(2, forwarded)
