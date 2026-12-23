@@ -171,6 +171,15 @@ test("rejects approval by the user who prepared the release", async () => {
   await verify();
 });
 
+test("counts blocking reviews from the prepare actor without counting their approval", async () => {
+  const { verify, review, reviews, env } = fixture();
+  env.REVIEWER_IDS = "16, 17, 18";
+  reviews.push({ ...review, user: { type: "User", id: 18 }, state: "CHANGES_REQUESTED", submitted_at: at(4) });
+  await assert.rejects(verify(), /approval/);
+  reviews.push({ ...review, user: { type: "User", id: 18 }, submitted_at: at(4) });
+  await verify();
+});
+
 test("accepts only a digest-matched, bounded single-file plan archive", async (t) => {
   const { plan } = fixture();
   const cwd = mkdtempSync(join(tmpdir(), "plan-"));
