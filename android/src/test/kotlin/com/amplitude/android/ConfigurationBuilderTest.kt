@@ -386,7 +386,8 @@ class ConfigurationBuilderTest {
         }
 
         private fun configurationFields(): List<java.lang.reflect.Field> {
-            val exclude = setOf("defaultTracking")
+            // Each Configuration creates its own lazy storageDirectory cache.
+            val exclude = setOf("defaultTracking", "storageDirectory")
             val fields = mutableListOf<java.lang.reflect.Field>()
             var c: Class<*>? = Configuration::class.java
             while (c != null && c != Any::class.java) {
