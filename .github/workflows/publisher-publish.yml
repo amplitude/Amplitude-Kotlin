@@ -19,7 +19,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: { actions: read }
+    permissions: { actions: read, contents: read }
     outputs:
       release: ${{ steps.verify.outputs.release }}
     steps:
@@ -55,6 +55,7 @@ jobs:
   build:
     needs: verify
     if: inputs.stage
+    permissions: { contents: read }
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
