@@ -13,6 +13,7 @@ on:
       artifact_id: { value: '${{ jobs.build.outputs.artifact_id }}' }
       manifest_sha256: { value: '${{ jobs.build.outputs.manifest_sha256 }}' }
 
+# Checkouts only read this public repository, so the token needs no contents permission.
 permissions: {}
 
 jobs:
