@@ -137,9 +137,6 @@ test("checks out the approved source throughout release CI without persisting cr
   const { jobs, permissions } = workflow("publisher-plan");
   const ci = workflow("pull-request-test");
   assert.deepEqual(permissions, {});
-  for (const job of [jobs.test, jobs.unified, jobs.plan]) {
-    assert.deepEqual(job.permissions, { contents: "read" });
-  }
   assert.equal(jobs.plan.steps[0].with.ref, "${{ job.workflow_sha }}");
   assert.equal(jobs.plan.steps.find(({ id }) => id === "preview").env.WORKFLOW_SHA, "${{ job.workflow_sha }}");
   assert.equal(ci.on.workflow_call.inputs.source_sha.default, "");

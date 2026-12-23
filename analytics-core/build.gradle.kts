@@ -1,5 +1,6 @@
 import com.vanniktech.maven.publish.JavadocJar
 import com.vanniktech.maven.publish.KotlinJvm
+import groovy.json.JsonOutput
 
 plugins {
     kotlin("jvm")
@@ -9,6 +10,34 @@ plugins {
 java {
     sourceCompatibility = JavaConfig.JAVA_VERSION
     targetCompatibility = JavaConfig.JAVA_VERSION
+}
+
+val sdkVersion = version.toString()
+val generatedBuildConfigDir = layout.buildDirectory.dir("generated/sources/coreBuildConfig/java")
+val generateBuildConfig =
+    tasks.register("generateBuildConfig") {
+        inputs.property("sdkVersion", sdkVersion)
+        outputs.dir(generatedBuildConfigDir)
+
+        doLast {
+            val sourceFile = generatedBuildConfigDir.get().file("com/amplitude/core/BuildConfig.java").asFile
+            sourceFile.parentFile.mkdirs()
+            sourceFile.writeText(
+                """
+                package com.amplitude.core;
+
+                final class BuildConfig {
+                    static final String SDK_VERSION = ${JsonOutput.toJson(sdkVersion)};
+
+                    private BuildConfig() {}
+                }
+                """.trimIndent() + "\n",
+            )
+        }
+    }
+
+sourceSets.named("main") {
+    java.srcDir(generateBuildConfig)
 }
 
 kotlin {
@@ -61,6 +90,7 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    systemProperty("amplitude.test.sdkVersion", sdkVersion)
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true
