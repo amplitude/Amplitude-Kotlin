@@ -114,7 +114,8 @@ export async function verifyRelease(env, api = github, download = readPlan) {
   assert(reviews.length < 100, "Review history may be incomplete");
   for (const review of reviews) {
     if (review.commit_id !== prHeadSha || !(Date.parse(review.submitted_at) <= merged) ||
-        review.user.type !== "User" || review.user.id === pr.user.id || !reviewers.includes(review.user.id)) continue;
+        review.user.type !== "User" || review.user.id === pr.user.id ||
+        review.user.id === run.actor.id || !reviewers.includes(review.user.id)) continue;
     if (["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state)) {
       decisions.set(review.user.id, review.state);
     }

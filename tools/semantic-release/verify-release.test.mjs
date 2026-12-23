@@ -162,6 +162,15 @@ test("rejects a detached merge and later blocking reviews", async () => {
   await assert.rejects(verify(), /incomplete/);
 });
 
+test("rejects approval by the user who prepared the release", async () => {
+  const { verify, review, env } = fixture();
+  review.user.id = 18;
+  env.REVIEWER_IDS = "16, 18";
+  await assert.rejects(verify(), /approval/);
+  review.user.id = 16;
+  await verify();
+});
+
 test("accepts only a digest-matched, bounded single-file plan archive", async (t) => {
   const { plan } = fixture();
   const cwd = mkdtempSync(join(tmpdir(), "plan-"));
