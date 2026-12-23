@@ -137,6 +137,9 @@ test("checks out the approved source throughout release CI without persisting cr
   const { jobs, permissions } = workflow("publisher-plan");
   const ci = workflow("pull-request-test");
   assert.deepEqual(permissions, {});
+  for (const job of [jobs.test, jobs.unified, jobs.plan]) {
+    assert.deepEqual(job.permissions, { contents: "read" });
+  }
   assert.equal(jobs.plan.steps[0].with.ref, "${{ job.workflow_sha }}");
   assert.equal(jobs.plan.steps.find(({ id }) => id === "preview").env.WORKFLOW_SHA, "${{ job.workflow_sha }}");
   assert.equal(ci.on.workflow_call.inputs.source_sha.default, "");
@@ -156,8 +159,9 @@ test("keeps credentials out of the preview and uses the draft only after its che
   assert.equal(plan.on.workflow_call.inputs.export_draft.default, false);
   assert.match(plan.jobs.plan.steps.find(({ id }) => id === "draft").if, /inputs.export_draft &&/);
   assert.equal(prepare.jobs.draft.with.export_draft, true);
+  assert.deepEqual(prepare.jobs.draft.permissions, { contents: "read" });
   assert.equal(prepare.jobs.prepare.needs, "draft");
-  assert.deepEqual(prepare.jobs.prepare.permissions, { "id-token": "write" });
+  assert.deepEqual(prepare.jobs.prepare.permissions, { contents: "read", "id-token": "write" });
   const download = prepare.jobs.prepare.steps.find((step) => step.uses?.startsWith("actions/download-artifact"));
   assert.equal(download.with["artifact-ids"], "${{ needs.draft.outputs.draft_artifact_id }}");
   assert.equal(download.with["merge-multiple"], true);

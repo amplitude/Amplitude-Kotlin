@@ -20,6 +20,7 @@ jobs:
     if: >-
       github.event.repository.private && github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+    permissions: { contents: read }
     uses: ./.github/workflows/publisher-plan.yml
     with:
       source_sha: ${{ inputs.source_sha }}
@@ -34,6 +35,7 @@ jobs:
     timeout-minutes: 10
     environment: kotlin-release-prepare
     permissions:
+      contents: read
       id-token: write
     steps:
       - name: Check out reviewed prepare tooling

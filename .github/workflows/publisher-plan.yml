@@ -49,6 +49,7 @@ jobs:
 
   test:
     needs: validate
+    permissions: { contents: read }
     uses: ./.github/workflows/pull-request-test.yml
     with:
       source_sha: ${{ inputs.source_sha }}
@@ -56,6 +57,7 @@ jobs:
   unified:
     needs: plan
     if: inputs.lane == 'unified' && needs.plan.outputs.version != ''
+    permissions: { contents: read }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
@@ -80,6 +82,7 @@ jobs:
 
   plan:
     needs: test
+    permissions: { contents: read }
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
