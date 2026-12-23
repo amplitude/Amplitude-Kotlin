@@ -14,9 +14,9 @@ const gradle = build.steps.find((step) => step.run?.includes("./gradlew"));
 test("only verification can read prepare evidence, and the unsigned build consumes its result", () => {
   assert.deepEqual(Object.keys(workflow.on), ["workflow_call"]);
   assert.deepEqual(workflow.permissions, {});
-  assert.deepEqual(verify.permissions, { actions: "read", contents: "read" });
+  assert.deepEqual(verify.permissions, { actions: "read" });
   assert.equal(build.needs, "verify");
-  assert.deepEqual(build.permissions, { contents: "read" });
+  assert.equal(build.permissions, undefined);
   assert.equal(verify.steps.find((step) => step.id === "verify").env.GH_TOKEN, "${{ github.token }}");
   assert.equal(verify.outputs.release, "${{ steps.verify.outputs.release }}");
   assert.doesNotMatch(JSON.stringify(workflow), /secrets|id-token|:"write"/);
