@@ -30,6 +30,8 @@ jobs:
           distribution: 'temurin'
           cache: ${{ !inputs.source_sha && 'gradle' || '' }}
 
+      # Stops a release PR from merging before its receipt is saved.
+      # Publishing verifies the receipt again, so removing this step cannot authorize a release.
       - name: Require the trusted prepare receipt for release PRs
         if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')
         env:
