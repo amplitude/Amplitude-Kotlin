@@ -23,6 +23,7 @@ import com.amplitude.core.platform.plugins.GetAmpliExtrasPlugin
 import com.amplitude.core.remoteconfig.AppVisibilityProvider
 import com.amplitude.core.remoteconfig.RemoteConfigClient
 import com.amplitude.core.remoteconfig.RemoteConfigClientImpl
+import com.amplitude.core.remoteconfig.StorageBackedRemoteConfigStorage
 import com.amplitude.core.utilities.AnalyticsEventReceiver
 import com.amplitude.core.utilities.Diagnostics
 import com.amplitude.core.utilities.deepCopy
@@ -93,7 +94,7 @@ public open class Amplitude(
             apiKey = configuration.apiKey,
             serverZone = configuration.serverZone,
             instanceName = configuration.instanceName,
-            storageDirectory = diagnosticsStorageDirectory(),
+            storageDirectory = lazy(::diagnosticsStorageDirectory),
             logger = logger,
             coroutineScope = amplitudeScope,
             networkIODispatcher = networkIODispatcher,
@@ -113,7 +114,7 @@ public open class Amplitude(
             coroutineScope = amplitudeScope,
             networkIODispatcher = networkIODispatcher,
             storageIODispatcher = storageIODispatcher,
-            storage = storage,
+            remoteConfigStorage = StorageBackedRemoteConfigStorage { storage },
             httpClient = HttpClient(configuration, logger),
             logger = logger,
             appVisibilityProvider = AppVisibilityProvider { isAppInForeground },

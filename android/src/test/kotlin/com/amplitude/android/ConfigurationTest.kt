@@ -3,11 +3,15 @@ package com.amplitude.android
 import android.app.Application
 import android.content.Context
 import com.amplitude.android.plugins.AndroidLifecyclePlugin
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.verify
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 
 class ConfigurationTest {
     private var context: Context? = null
@@ -22,6 +26,25 @@ class ConfigurationTest {
     fun configuration_init_isValid() {
         val configuration = Configuration("test-apikey", context!!)
         Assertions.assertTrue(configuration.isValid())
+    }
+
+    @Test
+    fun `creates the analytics storage directory on first access`(
+        @TempDir root: File,
+    ) {
+        val appContext = mockk<Context>()
+        every { appContext.getDir("amplitude", Context.MODE_PRIVATE) } returns root
+        every { appContext.packageName } returns "com.example"
+        val configuration = Configuration("test-apikey", appContext, autocapture = emptySet())
+        configuration.instanceName = "test-instance"
+
+        verify(exactly = 0) { appContext.getDir(any(), any()) }
+
+        val directory = configuration.getStorageDirectory()
+        Assertions.assertEquals(File(root, "com.example/test-instance/analytics"), directory)
+        Assertions.assertTrue(directory.isDirectory)
+        Assertions.assertSame(directory, configuration.getStorageDirectory())
+        verify(exactly = 1) { appContext.getDir("amplitude", Context.MODE_PRIVATE) }
     }
 
     @Suppress("DEPRECATION")
