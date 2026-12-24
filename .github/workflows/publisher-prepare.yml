@@ -1,0 +1,92 @@
+name: Prepare Kotlin release
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      lane:
+        type: string
+        required: true
+      release_type:
+        type: string
+        required: true
+
+# Checkouts only read this public repository, so the token needs no contents permission.
+permissions: {}
+
+jobs:
+  draft:
+    if: >-
+      github.event.repository.private && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+    uses: ./.github/workflows/publisher-plan.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+      lane: ${{ inputs.lane }}
+      release_type: ${{ inputs.release_type }}
+      export_draft: true
+
+  prepare:
+    needs: draft
+    if: github.run_attempt == '1' && needs.draft.outputs.draft_artifact_id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: kotlin-release-prepare
+    permissions:
+      id-token: write
+    steps:
+      - name: Check out reviewed prepare tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          repository: amplitude/Amplitude-Kotlin
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.draft.outputs.draft_artifact_id }}
+          path: ${{ runner.temp }}/release-draft
+          merge-multiple: true
+
+      - name: Require release token configuration
+        shell: bash
+        env:
+          BROKER_DOMAIN: ${{ vars.RELEASE_TOKEN_BROKER }}
+          BROKER_IDENTITY: ${{ vars.RELEASE_TOKEN_IDENTITY }}
+        run: test -n "$BROKER_DOMAIN" && test -n "$BROKER_IDENTITY"
+
+      - name: Get a release PR token
+        id: token
+        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+        with:
+          domain: ${{ vars.RELEASE_TOKEN_BROKER }}
+          identity: ${{ vars.RELEASE_TOKEN_IDENTITY }}
+          scope: amplitude/Amplitude-Kotlin
+
+      - name: Open or reuse the signed release PR
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          LANE: ${{ inputs.lane }}
+        run: node tools/semantic-release/prepare-pr.mjs "$RUNNER_TEMP/release-draft" "$RUNNER_TEMP/release-plan.json"
+
+      - name: Record prepared release
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-plan-448411338-${{ steps.release.outputs.release_pr }}
+          path: ${{ runner.temp }}/release-plan.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Confirm release preparation on the PR head
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PR_HEAD: ${{ steps.release.outputs.pr_head }}
+        run: |
+          gh api "repos/amplitude/Amplitude-Kotlin/statuses/$PR_HEAD" \
+            -f state=success -f context=kotlin-release-prepared

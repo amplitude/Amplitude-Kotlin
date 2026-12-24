@@ -138,7 +138,7 @@ test("checks out the approved source throughout release CI without persisting cr
   const ci = workflow("pull-request-test");
   assert.deepEqual(permissions, {});
   assert.equal(jobs.plan.steps[0].with.ref, "${{ job.workflow_sha }}");
-  assert.equal(jobs.plan.steps.at(-1).env.WORKFLOW_SHA, "${{ job.workflow_sha }}");
+  assert.equal(jobs.plan.steps.find(({ id }) => id === "preview").env.WORKFLOW_SHA, "${{ job.workflow_sha }}");
   assert.equal(ci.on.workflow_call.inputs.source_sha.default, "");
   assert.equal(jobs.test.with.source_sha, "${{ inputs.source_sha }}");
   for (const job of [jobs.unified, jobs.plan, ci.jobs.build, ci.jobs["test-and-lint"]]) {
@@ -149,16 +149,32 @@ test("checks out the approved source throughout release CI without persisting cr
   }
 });
 
+test("keeps credentials out of the preview and uses the draft only after its checks pass", () => {
+  const plan = workflow("publisher-plan");
+  const prepare = workflow("publisher-prepare");
+  assert.deepEqual(prepare.permissions, {});
+  assert.equal(plan.on.workflow_call.inputs.export_draft.default, false);
+  assert.match(plan.jobs.plan.steps.find(({ id }) => id === "draft").if, /inputs.export_draft &&/);
+  assert.equal(prepare.jobs.draft.with.export_draft, true);
+  assert.equal(prepare.jobs.prepare.needs, "draft");
+  assert.deepEqual(prepare.jobs.prepare.permissions, { "id-token": "write" });
+  const download = prepare.jobs.prepare.steps.find((step) => step.uses?.startsWith("actions/download-artifact"));
+  assert.equal(download.with["artifact-ids"], "${{ needs.draft.outputs.draft_artifact_id }}");
+  assert.equal(download.with["merge-multiple"], true);
+});
+
 for (const lane of ["analytics", "unified"]) {
   test(lane + " draft matches the exact version and changelog tree", async (t) => {
     const { cwd, git, commit } = repository(t);
+    const draftDir = mkdtempSync(join(tmpdir(), "release-edits-"));
+    t.after(() => rmSync(draftDir, { force: true, recursive: true }));
     const unified = lane === "unified";
     const directory = unified ? "unified/" : "";
     const version = unified ? "2.1.1" : "1.10.1";
     const history = unified ? "Unified history" : "Analytics history";
     const sourceSha = commit(unified ? "unified/file" : "android/file", "change", "fix: release me");
     const sourceTree = git("write-tree");
-    const plan = await planRelease({ cwd, lane, sourceSha, workflowSha, releaseType: unified ? "patch" : "auto" });
+    const plan = await planRelease({ cwd, lane, sourceSha, workflowSha, draftDir, releaseType: unified ? "patch" : "auto" });
     assert.equal(plan.schemaVersion, 1);
     assert.equal(plan.repositoryId, 448411338);
     assert.equal(plan.prepareWorkflowSha, workflowSha);
@@ -166,6 +182,8 @@ for (const lane of ["analytics", "unified"]) {
     assert.deepEqual(plan.files, [directory + "gradle.properties", directory + "CHANGELOG.md"]);
     assert.equal(git("write-tree"), sourceTree);
     assert.equal(git("status", "--porcelain"), "");
+    assert.equal(readFileSync(join(draftDir, directory, "gradle.properties"), "utf8"), "VERSION_NAME=" + version + "\n");
+    assert.equal(readFileSync(join(draftDir, directory, "CHANGELOG.md"), "utf8"), plan.notes.trim() + "\n\n" + history + "\n");
     writeFileSync(join(cwd, directory, "gradle.properties"), "VERSION_NAME=" + version + "\n");
     writeFileSync(join(cwd, directory, "CHANGELOG.md"), plan.notes.trim() + "\n\n" + history + "\n");
     git("add", ".");
@@ -196,4 +214,24 @@ test("rejects symlinks and mutable workflow references", async (t) => {
   await assert.rejects(planRelease(input), /regular version and changelog/);
   assert.equal(readFileSync(target, "utf8"), "untouched");
   assert.equal(git("status", "--porcelain"), "");
+});
+
+
+test("requires a receipt status from the trusted app on the release PR head", () => {
+  const ci = workflow("pull-request-test");
+  const prepare = workflow("publisher-prepare").jobs.prepare;
+  assert.match(prepare.if, /github.run_attempt == '1'/);
+  const status = prepare.steps.at(-1);
+  assert.equal(status.env.PR_HEAD, "${{ steps.release.outputs.pr_head }}");
+  assert.match(status.run, /context=kotlin-release-prepared/);
+  assert.match(prepare.steps.at(-2).uses, /^actions\/upload-artifact@/);
+  const gate = ci.jobs.build.steps.find((step) => step.name?.startsWith("Require the trusted prepare receipt"));
+  assert.equal(gate.env.PR_HEAD, "${{ github.event.pull_request.head.sha }}");
+  const env = { PATH: process.env.PATH, PR_HEAD: "a".repeat(40), PREPARE_BOT_ID: "2" };
+  const check = (id, state) => spawnSync("bash", ["-eo", "pipefail", "-c", 'response=$(cat); gh() { printf "%s" "$response"; }; sleep() { :; };\n' + gate.run], {
+    env, input: JSON.stringify([{ context: "kotlin-release-prepared", creator: { id }, state }]),
+  }).status;
+  assert.equal(check(2, "success"), 0);
+  assert.equal(check(3, "success"), 1);
+  assert.equal(check(2, "pending"), 1);
 });

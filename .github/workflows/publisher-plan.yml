@@ -13,6 +13,13 @@ on:
       release_type:
         type: string
         required: true
+      export_draft:
+        description: Save the proposed edits for the prepare workflow
+        type: boolean
+        default: false
+    outputs:
+      draft_artifact_id:
+        value: ${{ jobs.plan.outputs.draft_artifact_id }}
 
 # Checkouts only read this public repository, so the token needs no contents permission.
 permissions: {}
@@ -79,6 +86,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       version: ${{ steps.preview.outputs.version }}
+      draft_artifact_id: ${{ steps.draft.outputs.artifact-id }}
     steps:
       - name: Check out reviewed planner
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
@@ -109,11 +117,25 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_sha }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
           RELEASE_TYPE: ${{ inputs.release_type }}
+          EXPORT_DRAFT: ${{ inputs.export_draft }}
         shell: bash
         run: |
           plan="$RUNNER_TEMP/preview.json"
-          node ../tooling/tools/semantic-release/publisher.mjs "$LANE" "$SOURCE_SHA" "$RELEASE_TYPE" "$WORKFLOW_SHA" > "$plan"
+          draft_dir=""
+          if [[ "$EXPORT_DRAFT" == true ]]; then
+            draft_dir="$RUNNER_TEMP/release-draft"
+          fi
+          node ../tooling/tools/semantic-release/publisher.mjs "$LANE" "$SOURCE_SHA" "$RELEASE_TYPE" "$WORKFLOW_SHA" "$draft_dir" > "$plan"
           jq -r '"version=\(.version // "")"' "$plan" >> "$GITHUB_OUTPUT"
           jq -r 'if .hasRelease then
             "### Preview \(.tag)\nSource `\(.sourceSha)`\n\nWorkflow `\(.prepareWorkflowSha)`\n\nTree `\(.preparedTreeSha)`\n\n\(.files | join(", "))\n\n\(.notes)"
           else "No \(.lane) release since \(.previousTag) at `\(.sourceSha)`." end' "$plan" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save proposed release edits
+        id: draft
+        if: inputs.export_draft && steps.preview.outputs.version != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kotlin-release-draft
+          path: ${{ runner.temp }}/release-draft/
+          if-no-files-found: error
+          retention-days: 1

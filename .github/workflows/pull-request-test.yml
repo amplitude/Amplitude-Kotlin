@@ -30,6 +30,27 @@ jobs:
           distribution: 'temurin'
           cache: ${{ !inputs.source_sha && 'gradle' || '' }}
 
+      # Keeps a release PR failing until its receipt is saved.
+      # Publishing verifies the receipt again, so removing this step cannot authorize a release.
+      - name: Require the trusted prepare receipt for release PRs
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PREPARE_BOT_ID: ${{ vars.KOTLIN_PREPARE_BOT_ID }}
+        shell: bash
+        run: |
+          test -n "$PREPARE_BOT_ID"
+          for attempt in {1..12}; do
+            if gh api "repos/amplitude/Amplitude-Kotlin/commits/$PR_HEAD/statuses" |
+              jq -e --arg bot "$PREPARE_BOT_ID" '[.[] | select(.context == "kotlin-release-prepared" and (.creator.id | tostring) == $bot)][0].state == "success"'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Wait for the authorized prepare run to record this release, then rerun CI."
+          exit 1
+
       - name: Build
         run: ./gradlew build -x test
 
