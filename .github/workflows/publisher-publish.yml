@@ -1,0 +1,100 @@
+name: Verify and stage Kotlin release
+
+on:
+  workflow_call:
+    inputs:
+      lane: { type: string, required: true }
+      release_pr: { type: string, required: true }
+      prepare_run_id: { type: string, required: true }
+      merge_sha: { type: string, required: true }
+      stage: { type: boolean, default: true }
+    outputs:
+      release: { value: '${{ jobs.verify.outputs.release }}' }
+      artifact_id: { value: '${{ jobs.build.outputs.artifact_id }}' }
+      manifest_sha256: { value: '${{ jobs.build.outputs.manifest_sha256 }}' }
+
+# Checkouts only read this public repository, so the token needs no contents permission.
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { actions: read }
+    outputs:
+      release: ${{ steps.verify.outputs.release }}
+    steps:
+      - name: Require a fresh dispatch on protected main
+        if: >-
+          !github.event.repository.private || github.repository_owner != 'amplitude' ||
+          github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' ||
+          !github.ref_protected || github.run_attempt != '1'
+        run: exit 1
+      - &tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          repository: amplitude/Amplitude-Kotlin
+          ref: ${{ job.workflow_sha }}
+          path: tooling
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with: { node-version: '24', package-manager-cache: false }
+      - name: Verify prepare receipt and reviewed squash merge
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWER_IDS: ${{ vars.KOTLIN_RELEASE_REVIEWER_IDS }}
+          PREPARE_WORKFLOW_ID: ${{ vars.KOTLIN_PREPARE_WORKFLOW_ID }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          PREPARE_RUN_ID: ${{ inputs.prepare_run_id }}
+          RELEASE_PR: ${{ inputs.release_pr }}
+          MERGE_SHA: ${{ inputs.merge_sha }}
+          LANE: ${{ inputs.lane }}
+        run: node tooling/tools/semantic-release/verify-release.mjs
+
+  build:
+    needs: verify
+    if: inputs.stage
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      manifest_sha256: ${{ steps.stage.outputs.manifest_sha256 }}
+    steps:
+      - name: Reject reruns that reuse a previous verification
+        run: test "$GITHUB_RUN_ATTEMPT" = 1
+      - *tooling
+      - *node
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          repository: amplitude/Amplitude-Kotlin
+          ref: ${{ fromJSON(needs.verify.outputs.release).mergeSha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6
+        with: { java-version: '21', distribution: temurin }
+      - name: Build unsigned publications once
+        working-directory: source
+        env:
+          LANE: ${{ fromJSON(needs.verify.outputs.release).lane }}
+        shell: bash
+        run: |
+          case "$LANE" in
+            analytics) modules=(:analytics-core :android :streaming-analytics-android) ;;
+            unified) modules=(:unified) ;;
+            *) exit 1 ;;
+          esac
+          ./gradlew "${modules[@]/%/:publishToMavenLocal}" -PsignAllPublications=false \
+            -Dmaven.repo.local="$RUNNER_TEMP/maven" --no-configuration-cache
+      - id: stage
+        env:
+          RELEASE: ${{ needs.verify.outputs.release }}
+        run: node tooling/tools/semantic-release/stage-maven.mjs "$RUNNER_TEMP/maven" "$RUNNER_TEMP/unsigned"
+      - id: upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: unsigned-maven
+          path: ${{ runner.temp }}/unsigned/
+          if-no-files-found: error
+          retention-days: 30
