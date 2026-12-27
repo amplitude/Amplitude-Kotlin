@@ -268,6 +268,8 @@ public open class Amplitude internal constructor(
         notifyAllPlugins { it.onSessionIdChanged(sessionId) }
     }
 
+    internal fun currentUserIdSnapshot(): UserIdSnapshot? = mapKnownUserId(::UserIdSnapshot)
+
     @GuardedAmplitudeFeature
     public fun onEnterForeground(timestamp: Long) {
         isAppInForeground = true

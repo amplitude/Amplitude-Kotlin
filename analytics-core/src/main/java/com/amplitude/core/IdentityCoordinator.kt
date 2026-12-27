@@ -109,6 +109,12 @@ internal class IdentityCoordinator internal constructor(private val state: State
 
     private fun <T> Pending<T>?.getOrElse(default: T?) = if (this != null) value else default
 
+    /** Maps known runtime identity, preserving the difference between anonymous and not yet restored. */
+    fun <T : Any> mapKnownUserId(transform: (String?) -> T): T? =
+        synchronized(lock) {
+            if (identityManager == null && pendingUserId == null) null else transform(state.userId)
+        }
+
     /** Returns whether the user id changed. */
     fun setUserId(userId: String?): Boolean =
         synchronized(lock) {

@@ -89,6 +89,7 @@ public class com/amplitude/core/Amplitude : com/amplitude/core/platform/PluginHo
 	public final fun isBuilt ()Lkotlinx/coroutines/Deferred;
 	public final fun logEvent (Lcom/amplitude/core/events/BaseEvent;)Lcom/amplitude/core/Amplitude;
 	public final fun logRevenue (Lcom/amplitude/core/events/Revenue;)Lcom/amplitude/core/Amplitude;
+	protected final fun mapKnownUserId (Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
 	protected final fun notifyAllPlugins (Lkotlin/jvm/functions/Function1;)V
 	public fun plugin (Ljava/lang/String;)Lcom/amplitude/core/platform/UniversalPlugin;
 	public fun plugins (Ljava/lang/Class;)Ljava/util/List;
@@ -449,10 +450,12 @@ public abstract interface class com/amplitude/core/events/AnalyticsEvent {
 public class com/amplitude/core/events/BaseEvent : com/amplitude/core/events/EventOptions, com/amplitude/core/events/AnalyticsEvent {
 	public field eventType Ljava/lang/String;
 	public fun <init> ()V
+	public final fun captureUserId (Ljava/lang/String;)V
 	public fun getEventProperties ()Ljava/util/Map;
 	public fun getEventType ()Ljava/lang/String;
 	public final fun getGroupProperties ()Ljava/util/Map;
 	public final fun getGroups ()Ljava/util/Map;
+	public final fun getHasCapturedUserId ()Z
 	public final fun getUserProperties ()Ljava/util/Map;
 	public fun isValid ()Z
 	public final fun mergeEventOptions (Lcom/amplitude/core/events/EventOptions;)V

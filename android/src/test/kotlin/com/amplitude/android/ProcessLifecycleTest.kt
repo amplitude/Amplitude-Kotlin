@@ -29,13 +29,17 @@ import com.amplitude.core.Storage
 import com.amplitude.core.diagnostics.DiagnosticsClient
 import com.amplitude.core.events.BaseEvent
 import com.amplitude.core.events.EventOptions
+import com.amplitude.core.events.Identify
 import com.amplitude.core.platform.Plugin
 import com.amplitude.core.platform.plugins.AmplitudeDestination
 import com.amplitude.core.remoteconfig.RemoteConfigClient
 import com.amplitude.core.utilities.InMemoryStorage
 import com.amplitude.core.utilities.InMemoryStorageProvider
+import com.amplitude.id.IMIdentityStorage
 import com.amplitude.id.IMIdentityStorageProvider
 import com.amplitude.id.IdentityConfiguration
+import com.amplitude.id.IdentityStorage
+import com.amplitude.id.IdentityStorageProvider
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -125,11 +129,110 @@ class ProcessLifecycleTest {
             every { time.nowMillis() } answers { now }
         }
 
+    @Test
+    fun `queued events keep the user captured before reconciliation or logout`() =
+        runTest {
+            val amplitude =
+                create(
+                    name = "queued-user-snapshot",
+                    autocapture = setOf(AutocaptureOption.SESSIONS),
+                )
+            amplitude.isBuilt.await()
+            val events = record(amplitude)
+
+            amplitude.track("anonymous")
+            amplitude.setUserId("signed-in")
+            amplitude.track("identified")
+            amplitude.setUserId(null)
+            amplitude.track("after-logout")
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("anonymous" to null, "identified" to "signed-in", "after-logout" to null),
+                events.events.filter { it.eventType != "session_start" }.map { it.eventType to it.userId },
+            )
+            assertEquals(null, events.events.single { it.eventType == "session_start" }.userId)
+        }
+
+    @Test
+    fun `queued events retain explicit identity changes during SDK construction`() =
+        runTest {
+            val buildGate = CompletableDeferred<Unit>()
+            val amplitude = create(name = "queued-user-before-build", autocapture = emptySet(), buildGate = buildGate)
+            val events = mutableListOf<BaseEvent>()
+            amplitude.add(object : Plugin {
+                override val type = Plugin.Type.Before
+                override lateinit var amplitude: com.amplitude.core.Amplitude
+
+                override fun execute(event: BaseEvent): BaseEvent {
+                    events.add(event)
+                    return event
+                }
+            })
+
+            assertFalse(amplitude.isBuilt.isCompleted)
+            amplitude.setUserId(null)
+            amplitude.track("anonymous")
+            amplitude.setUserId("signed-in")
+            amplitude.identify(Identify().add("Launches", 1))
+            amplitude.track("identified")
+            amplitude.setUserId("replacement")
+            amplitude.track("replacement")
+            amplitude.setUserId(null)
+            amplitude.track("after-logout")
+            amplitude.setUserId("next-user")
+
+            buildGate.complete(Unit)
+            amplitude.isBuilt.await()
+            advanceUntilIdle()
+
+            assertEquals("next-user", amplitude.getUserId())
+            assertEquals(
+                listOf(
+                    "anonymous" to null,
+                    "\$identify" to "signed-in",
+                    "identified" to "signed-in",
+                    "replacement" to "replacement",
+                    "after-logout" to null,
+                ),
+                events.map { it.eventType to it.userId },
+            )
+        }
+
+    @Test
+    fun `untouched identity still restores the saved user for queued events`() =
+        runTest {
+            val buildGate = CompletableDeferred<Unit>()
+            val storage = IMIdentityStorage().apply { userId = "saved-user" }
+            val amplitude =
+                create(
+                    name = "queued-user-restored",
+                    autocapture = emptySet(),
+                    buildGate = buildGate,
+                    identityStorageProvider =
+                        object : IdentityStorageProvider {
+                            override fun getIdentityStorage(configuration: IdentityConfiguration): IdentityStorage = storage
+                        },
+                )
+            val events = Events()
+            amplitude.add(events)
+
+            assertFalse(amplitude.isBuilt.isCompleted)
+            amplitude.track("accepted-before-restoration")
+
+            buildGate.complete(Unit)
+            amplitude.isBuilt.await()
+            advanceUntilIdle()
+
+            assertEquals("saved-user", events.events.single().userId)
+        }
+
     private suspend fun TestScope.create(
         name: String = "process-test",
         autocapture: Set<AutocaptureOption> = setOf(AutocaptureOption.APP_LIFECYCLES, AutocaptureOption.SESSIONS),
         flush: Boolean = true,
         buildGate: CompletableDeferred<Unit>? = null,
+        identityStorageProvider: IdentityStorageProvider = IMIdentityStorageProvider(),
     ): Amplitude {
         val application = ApplicationProvider.getApplicationContext<Application>()
         val packageInfo = application.packageManager.getPackageInfo(application.packageName, 0)
@@ -148,7 +251,7 @@ class ProcessLifecycleTest {
                 flushEventsOnClose = flush,
                 storageProvider = InstanceStorageProvider(storage),
                 identifyInterceptStorageProvider = InMemoryStorageProvider(),
-                identityStorageProvider = IMIdentityStorageProvider(),
+                identityStorageProvider = identityStorageProvider,
             )
         return if (buildGate == null) {
             createFakeAmplitude(scheduler = testScheduler, configuration = configuration)
