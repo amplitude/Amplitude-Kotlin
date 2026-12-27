@@ -169,6 +169,9 @@ public open class Configuration(
         this.defaultTracking = defaultTracking
     }
 
+    /** Supplies extra Application Opened properties on the main thread when the app enters foreground. */
+    public var applicationOpenedProperties: (() -> Map<String, Any?>)? = null
+
     private var storageDirectory: File? = null
 
     // A backing property to store the autocapture options. Any changes to `trackingSessionEvents`

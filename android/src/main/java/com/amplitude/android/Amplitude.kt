@@ -272,8 +272,12 @@ public open class Amplitude internal constructor(
 
     @GuardedAmplitudeFeature
     public fun onEnterForeground(timestamp: Long) {
+        enterForeground(timestamp, currentUserIdSnapshot())
+    }
+
+    internal fun enterForeground(timestamp: Long, identity: UserIdSnapshot?) {
         isAppInForeground = true
-        (timeline as Timeline).onEnterForeground(timestamp)
+        (timeline as Timeline).onEnterForeground(timestamp, identity)
         if (isActive) {
             remoteConfigClient.updateConfigs()
         }

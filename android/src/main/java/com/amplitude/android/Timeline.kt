@@ -108,7 +108,10 @@ public class Timeline(
     }
 
     internal fun onEnterForeground(timestamp: Long) {
-        val identity = (amplitude as Amplitude).currentUserIdSnapshot()
+        onEnterForeground(timestamp, (amplitude as Amplitude).currentUserIdSnapshot())
+    }
+
+    internal fun onEnterForeground(timestamp: Long, identity: UserIdSnapshot?) {
         val message = EventQueueMessage.EnterForeground(timestamp).also { it.sessionIdentity = identity }
         eventMessageChannel.trySend(message)
     }

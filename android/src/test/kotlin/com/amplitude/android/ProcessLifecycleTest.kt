@@ -501,6 +501,34 @@ class ProcessLifecycleTest {
         }
 
     @Test
+    fun `opening uses identity and properties from the observed transition`() =
+        runTest {
+            val amplitude = create(name = "observed-lifecycle-context")
+            val events = record(amplitude)
+            val configuration = amplitude.configuration as Configuration
+            var authenticated = false
+            configuration.applicationOpenedProperties = {
+                if (authenticated) mapOf("IsAuthenticated" to true) else emptyMap()
+            }
+            observe(amplitude)
+
+            start(1_000)
+            amplitude.setUserId("resolved-user")
+            authenticated = true
+            advanceUntilIdle()
+            stop(1_050)
+            start(1_100)
+            advanceUntilIdle()
+
+            val openings = events.events.filter { it.eventType == EventTypes.APPLICATION_OPENED }
+            assertEquals(2, openings.size)
+            assertEquals(null, openings[0].userId)
+            assertFalse(openings[0].eventProperties.orEmpty().containsKey("IsAuthenticated"))
+            assertEquals("resolved-user", openings[1].userId)
+            assertEquals(true, openings[1].eventProperties?.get("IsAuthenticated"))
+        }
+
+    @Test
     fun `short background interval preserves session and lifecycle ordering`() =
         runTest {
             val amplitude = create()

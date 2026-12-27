@@ -73,5 +73,5 @@ public class ConfigurationBuilder(
             enableDiagnostics = enableDiagnostics,
             enableRequestBodyCompression = enableRequestBodyCompression,
             enableAutocaptureRemoteConfig = enableAutocaptureRemoteConfig,
-        )
+        ).also { it.applicationOpenedProperties = applicationOpenedProperties }
 }

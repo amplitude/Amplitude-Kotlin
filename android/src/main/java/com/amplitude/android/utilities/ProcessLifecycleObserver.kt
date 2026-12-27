@@ -19,7 +19,13 @@ internal class ProcessLifecycleObserver(
     private val lifecycle: Lifecycle = ProcessLifecycleOwner.get().lifecycle,
     private val time: Time = Time(),
 ) {
-    data class Transition(val timestamp: Long, val foreground: Boolean)
+    data class Transition(
+        val timestamp: Long,
+        val foreground: Boolean,
+        val context: LifecycleEventContext? = null,
+    )
+
+    var captureContext: ((Boolean) -> LifecycleEventContext)? = null
 
     private val started = AtomicBoolean(false)
     private var foreground = false
@@ -52,7 +58,7 @@ internal class ProcessLifecycleObserver(
     private fun transition(isForeground: Boolean) {
         if (foreground == isForeground) return
         foreground = isForeground
-        _events.tryEmit(Transition(time.nowMillis(), isForeground))
+        _events.tryEmit(Transition(time.nowMillis(), isForeground, captureContext?.invoke(isForeground)))
     }
 
     private class LifecycleObserver(
