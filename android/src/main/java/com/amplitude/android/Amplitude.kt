@@ -129,7 +129,7 @@ public open class Amplitude internal constructor(
             // Claim the instance name before the build exists, so nothing the build installs can run
             // before the claim, and a failed claim leaves no build behind.
             AmplitudeRegistry.activate(this)
-            amplitudeScope.launchInstallCrashHandler()
+            if (androidConfig.enableDiagnostics) amplitudeScope.launchInstallCrashHandler()
         } catch (error: Throwable) {
             // A throw here never reaches retire(), so stop the crash handler before the
             // half-built instance is abandoned.
@@ -177,7 +177,8 @@ public open class Amplitude internal constructor(
             withContext(storageIODispatcher) {
                 if (!isActive) return@withContext
                 // Read before taking the ownership lock below, which ANR setup runs under.
-                crashTrackingRemoteConfig.loadPreviousRunDecision()
+                val diagnosticsEnabled = configuration.enableDiagnostics
+                if (diagnosticsEnabled) crashTrackingRemoteConfig.loadPreviousRunDecision()
                 // Client construction can touch disk. Keep it outside the process-wide ownership lock.
                 val remoteConfigClient = remoteConfigClient
                 val diagnosticsClient = diagnosticsClient
@@ -185,21 +186,23 @@ public open class Amplitude internal constructor(
                 AmplitudeRegistry.runIfActive(this@Amplitude) {
                     val androidConfig = configuration as Configuration
                     // Initialize persistence and subscriptions on the storage dispatcher before plugins start.
-                    crashTrackingRemoteConfig.connect(remoteConfigClient)
-                    anrCatcher =
-                        createAnrCatcher(
-                            context = androidConfig.context,
-                            instanceName = androidConfig.instanceName,
-                            ioDispatcher = storageIODispatcher,
-                            crashTrackingRemoteConfig = crashTrackingRemoteConfig,
-                        )
+                    if (diagnosticsEnabled) {
+                        crashTrackingRemoteConfig.connect(remoteConfigClient)
+                        anrCatcher =
+                            createAnrCatcher(
+                                context = androidConfig.context,
+                                instanceName = androidConfig.instanceName,
+                                ioDispatcher = storageIODispatcher,
+                                crashTrackingRemoteConfig = crashTrackingRemoteConfig,
+                            )
+                        crashCatcher.consumePreviousCrash()?.let { previousCrash ->
+                            diagnosticsClient.recordCrash(previousCrash)
+                        }
+                    }
                     autocaptureManager.connect(
                         remoteConfigClient = if (androidConfig.enableAutocaptureRemoteConfig) remoteConfigClient else null,
                         diagnosticsClient = diagnosticsClient,
                     )
-                    crashCatcher.consumePreviousCrash()?.let { previousCrash ->
-                        diagnosticsClient.recordCrash(previousCrash)
-                    }
                 }
             }
         } catch (error: Throwable) {
@@ -208,9 +211,11 @@ public open class Amplitude internal constructor(
         }
         if (!isActive) return
 
-        anrCatcher.consumePreviousAnrs { claim ->
-            AmplitudeRegistry.runIfActive(this@Amplitude) {
-                claim().forEach { previousAnr -> diagnosticsClient.recordAnr(previousAnr) }
+        if (configuration.enableDiagnostics) {
+            anrCatcher.consumePreviousAnrs { claim ->
+                AmplitudeRegistry.runIfActive(this@Amplitude) {
+                    claim().forEach { previousAnr -> diagnosticsClient.recordAnr(previousAnr) }
+                }
             }
         }
 

@@ -12,19 +12,29 @@ import com.amplitude.core.events.Revenue
 import com.amplitude.core.events.RevenueEvent
 import com.amplitude.core.platform.DestinationPlugin
 import com.amplitude.core.platform.Plugin
+import com.amplitude.core.remoteconfig.RemoteConfigClient
+import com.amplitude.core.utilities.InMemoryStorageProvider
 import com.amplitude.core.utilities.JSONUtil
+import com.amplitude.core.utilities.http.HttpClient
 import com.amplitude.core.utils.FakeAmplitude
 import com.amplitude.core.utils.StubPlugin
 import com.amplitude.core.utils.TestRunPlugin
+import io.mockk.every
+import io.mockk.mockkConstructor
 import io.mockk.slot
 import io.mockk.spyk
+import io.mockk.unmockkConstructor
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
@@ -71,6 +81,59 @@ internal class AmplitudeTest {
     fun shutdown() {
         server.shutdown()
     }
+
+    @Test
+    fun `local diagnostics disablement discards inline diagnostics`() {
+        val config = Configuration("test-key", enableDiagnostics = false)
+        amplitude = FakeAmplitude(config)
+        amplitude.diagnostics.addErrorLog("fixture storage error")
+        amplitude.diagnostics.addMalformedEvent("fixture event")
+
+        assertNull(amplitude.diagnostics.extractDiagnostics())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class, RestrictedAmplitudeFeature::class)
+    @Test
+    fun `remote config cannot enable locally disabled diagnostics`() =
+        runTest {
+            val config =
+                Configuration(
+                    apiKey = "diagnostics-disabled",
+                    instanceName = "diagnostics-disabled",
+                    storageProvider = InMemoryStorageProvider(),
+                    enableDiagnostics = false,
+                )
+            val requests = mutableListOf<HttpClient.Request>()
+            mockkConstructor(HttpClient::class)
+            try {
+                every { anyConstructed<HttpClient>().request(any()) } answers {
+                    requests.add(firstArg())
+                    HttpClient.Response(
+                        200,
+                        """{"configs":{"diagnostics":{"androidSDK":{"enabled":true,"sampleRate":1}}}}""",
+                    )
+                }
+                amplitude = FakeAmplitude(config, testDispatcher = StandardTestDispatcher(testScheduler))
+                val diagnostics = amplitude.diagnosticsClient
+                var delivered: Map<String, Any>? = null
+                val callback =
+                    RemoteConfigClient.RemoteConfigCallback { response, _, _ ->
+                        delivered = response
+                    }
+                amplitude.remoteConfigClient.subscribe(RemoteConfigClient.Key.Diagnostics, callback = callback)
+                runCurrent()
+                assertEquals(true, delivered?.get("enabled"))
+                diagnostics.increment("fixture")
+                diagnostics.flush()
+                runCurrent()
+
+                assertTrue(requests.any { it.method == HttpClient.Request.Method.GET })
+                assertFalse(requests.any { it.url.endsWith("/v1/capture") })
+                diagnostics.close()
+            } finally {
+                unmockkConstructor(HttpClient::class)
+            }
+        }
 
     @Nested
     inner class TestConfiguration {

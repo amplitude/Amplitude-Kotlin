@@ -84,11 +84,12 @@ public open class Amplitude(
     public lateinit var idContainer: IdentityContainer
         private set
     public val isBuilt: Deferred<Boolean>
-    public val diagnostics: Diagnostics = Diagnostics()
+    public val diagnostics: Diagnostics = Diagnostics(configuration.enableDiagnostics)
     internal val identityCoordinator = IdentityCoordinator(store)
 
     @RestrictedAmplitudeFeature
     public val diagnosticsClient: DiagnosticsClient by lazy {
+        if (!configuration.enableDiagnostics) return@lazy DisabledDiagnosticsClient
         DiagnosticsClientImpl(
             apiKey = configuration.apiKey,
             serverZone = configuration.serverZone,
@@ -101,7 +102,7 @@ public open class Amplitude(
             remoteConfigClient = remoteConfigClient,
             httpClient = HttpClient(configuration, logger),
             contextProvider = diagnosticsContextProvider(),
-            enabled = configuration.enableDiagnostics,
+            enabled = true,
         )
     }
 
@@ -838,4 +839,21 @@ public fun Amplitude(
     configs: ConfigurationBuilder.() -> Unit,
 ): Amplitude {
     return Amplitude(ConfigurationBuilder(apiKey).apply(configs).build())
+}
+
+@OptIn(RestrictedAmplitudeFeature::class)
+private object DisabledDiagnosticsClient : DiagnosticsClient {
+    override fun setTag(name: String, value: String) {}
+
+    override fun setTags(tags: Map<String, String>) {}
+
+    override fun increment(name: String, size: Long) {}
+
+    override fun recordHistogram(name: String, value: Double) {}
+
+    override fun recordEvent(name: String, properties: Map<String, Any>?) {}
+
+    override fun flush() {}
+
+    override fun close() {}
 }

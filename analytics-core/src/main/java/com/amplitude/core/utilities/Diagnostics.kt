@@ -1,6 +1,8 @@
 package com.amplitude.core.utilities
 
-public class Diagnostics() {
+public class Diagnostics internal constructor(private val enabled: Boolean) {
+    public constructor() : this(true)
+
     private val lock = Any()
     private val malformedEvents = mutableListOf<String>()
     private val errorLogs = mutableSetOf<String>()
@@ -12,6 +14,7 @@ public class Diagnostics() {
     }
 
     public fun addMalformedEvent(event: String) {
+        if (!enabled) return
         synchronized(lock) {
             if (malformedEvents.size == MAX_MALFORMED_EVENTS) malformedEvents.removeAt(0)
             malformedEvents.add(event.take(MAX_MALFORMED_EVENT_LENGTH))
@@ -19,6 +22,7 @@ public class Diagnostics() {
     }
 
     public fun addErrorLog(log: String) {
+        if (!enabled) return
         synchronized(lock) {
             errorLogs.add(log)
             if (errorLogs.size > MAX_ERROR_LOGS) errorLogs.remove(errorLogs.first())
