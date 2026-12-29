@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { prepareReleasePr } from "./prepare-pr.mjs";
+import { markReleasePrReady, prepareReleasePr } from "./prepare-pr.mjs";
 
 const repositoryId = 448411338;
 const sourceSha = "a".repeat(40);
@@ -41,7 +41,8 @@ async function fixture(t, lane = "analytics") {
       signature: { isValid: true, wasSignedByGitHub: true },
     },
     pr: {
-      number: 123, state: "open", base: { ref: "main", repo }, head: { ref: branch, sha: head, repo },
+      number: 123, node_id: "PR_123", state: "open", draft: true,
+      base: { ref: "main", repo }, head: { ref: branch, sha: head, repo },
     },
     pulls: [],
   };
@@ -59,6 +60,12 @@ async function fixture(t, lane = "analytics") {
       return {};
     }
     if (path === "/graphql") {
+      if (body.query.includes("markPullRequestReadyForReview")) {
+        writes.push("ready");
+        assert.deepEqual(body.variables, { id: state.pr.node_id });
+        state.pr.draft = false;
+        return { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } };
+      }
       assert.match(body.query, /wasSignedByGitHub/);
       if (body.variables.oid) {
         assert.equal(body.variables.oid, state.ref);
@@ -74,10 +81,12 @@ async function fixture(t, lane = "analytics") {
       return { data: { createCommitOnBranch: { commit: state.commit } } };
     }
     if (path.includes("/pulls?")) return state.pulls;
+    if (path.endsWith("/pulls/123")) return state.pr;
     if (path.endsWith("/pulls")) {
       writes.push("pr");
       assert.equal(body.head, branch);
       assert.equal(body.base, "main");
+      assert.equal(body.draft, true);
       assert.match(body.title, new RegExp(tag + "$"));
       state.pulls.push(state.pr);
       return state.pr;
@@ -135,5 +144,41 @@ test("refuses to adopt an existing closed or mismatched release PR", async (t) =
   state.ref = head;
   state.pulls.push({ ...state.pr, state: "closed" });
   await assert.rejects(prepareReleasePr(options), /Release PR is closed/);
+  assert.deepEqual(writes, []);
+});
+
+test("marks a reused draft PR ready and leaves an already-ready PR alone", async (t) => {
+  const { options, state, writes } = await fixture(t);
+  state.ref = head;
+  state.pulls.push(state.pr);
+  const plan = await prepareReleasePr(options);
+  assert.equal(state.pr.draft, true);
+  assert.deepEqual(writes, []);
+
+  const ready = { api: options.api, releasePr: plan.releasePr, prHeadSha: plan.prHeadSha };
+  await markReleasePrReady(ready);
+  assert.equal(state.pr.draft, false);
+  assert.deepEqual(await prepareReleasePr(options), plan);
+  await markReleasePrReady(ready);
+  assert.deepEqual(writes, ["ready"]);
+});
+
+test("refuses to mark a release PR ready after its head changes", async (t) => {
+  const { options, state, writes } = await fixture(t);
+  state.pr.head.sha = sourceSha;
+  await assert.rejects(
+    markReleasePrReady({ api: options.api, releasePr: 123, prHeadSha: head }),
+    /Release PR head changed/,
+  );
+  assert.deepEqual(writes, []);
+});
+
+test("refuses to mark a closed release PR ready", async (t) => {
+  const { options, state, writes } = await fixture(t);
+  state.pr.state = "closed";
+  await assert.rejects(
+    markReleasePrReady({ api: options.api, releasePr: 123, prHeadSha: head }),
+    /Release PR is closed/,
+  );
   assert.deepEqual(writes, []);
 });

@@ -157,6 +157,7 @@ test("keeps credentials out of the preview and uses the draft only after its che
   assert.match(plan.jobs.plan.steps.find(({ id }) => id === "draft").if, /inputs.export_draft &&/);
   assert.equal(prepare.jobs.draft.with.export_draft, true);
   assert.equal(prepare.jobs.prepare.needs, "draft");
+  assert.equal(prepare.jobs.prepare["runs-on"], "blacksmith-2vcpu-ubuntu-2404");
   assert.deepEqual(prepare.jobs.prepare.permissions, { "id-token": "write" });
   const download = prepare.jobs.prepare.steps.find((step) => step.uses?.startsWith("actions/download-artifact"));
   assert.equal(download.with["artifact-ids"], "${{ needs.draft.outputs.draft_artifact_id }}");
@@ -216,24 +217,18 @@ test("rejects symlinks and mutable workflow references", async (t) => {
   assert.equal(git("status", "--porcelain"), "");
 });
 
-
-test("requires a receipt status from the trusted app on the release PR head", () => {
-  const ci = workflow("pull-request-test");
+test("marks the release PR ready as the final step after uploading its receipt", () => {
   const prepare = workflow("publisher-prepare").jobs.prepare;
   assert.match(prepare.if, /github.run_attempt == '1'/);
-  const status = prepare.steps.at(-1);
-  assert.equal(status.env.PR_HEAD, "${{ steps.release.outputs.pr_head }}");
-  assert.match(status.run, /context=kotlin-release-prepared/);
-  assert.match(prepare.steps.at(-2).uses, /^actions\/upload-artifact@/);
-  const gate = ci.jobs.build.steps.find((step) => step.name?.startsWith("Require the trusted prepare receipt"));
-  assert.equal(gate.env.PR_HEAD, "${{ github.event.pull_request.head.sha }}");
-  const env = { PATH: process.env.PATH, PR_HEAD: "a".repeat(40), PREPARE_BOT_ID: "2" };
-  const check = (id, state) => spawnSync("bash", ["-eo", "pipefail", "-c", 'response=$(cat); gh() { printf "%s" "$response"; }; sleep() { :; };\n' + gate.run], {
-    env, input: JSON.stringify([{ context: "kotlin-release-prepared", creator: { id }, state }]),
-  }).status;
-  assert.equal(check(2, "success"), 0);
-  assert.equal(check(3, "success"), 1);
-  assert.equal(check(2, "pending"), 1);
+  const [open, upload, ready] = prepare.steps.slice(-3);
+  assert.equal(open.id, "release");
+  assert.match(upload.uses, /^actions\/upload-artifact@/);
+  assert.equal(upload.with.path, "${{ runner.temp }}/release-plan.json");
+  assert.equal(upload.with["if-no-files-found"], "error");
+  assert.equal(upload["continue-on-error"], undefined);
+  assert.equal(ready.if, undefined);
+  assert.equal(ready.env.GH_TOKEN, "${{ steps.token.outputs.token }}");
+  assert.equal(ready.run, 'node tools/semantic-release/prepare-pr.mjs ready "$RUNNER_TEMP/release-plan.json"');
 });
 
 test("the prepare token policy trusts only the prepare job's environment", () => {
@@ -241,5 +236,5 @@ test("the prepare token policy trusts only the prepare job's environment", () =>
   const policy = load(readFileSync(file, "utf8"));
   const { environment } = workflow("publisher-prepare").jobs.prepare;
   assert.ok(policy.subject.endsWith(":environment:" + environment));
-  assert.deepEqual(policy.permissions, { contents: "write", pull_requests: "write", statuses: "write" });
+  assert.deepEqual(policy.permissions, { contents: "write", pull_requests: "write" });
 });

@@ -31,7 +31,7 @@ jobs:
   prepare:
     needs: draft
     if: github.run_attempt == '1' && needs.draft.outputs.draft_artifact_id != ''
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     environment: amplitude-kotlin-github-prepare
     permissions:
@@ -65,7 +65,7 @@ jobs:
           identity: ${{ vars.RELEASE_TOKEN_IDENTITY }}
           scope: amplitude/Amplitude-Kotlin
 
-      - name: Open or reuse the signed release PR
+      - name: Open a draft release PR or reuse an existing PR
         id: release
         shell: bash
         env:
@@ -83,10 +83,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Confirm release preparation on the PR head
+      # Keep new release PRs in draft until the receipt is uploaded.
+      - name: Mark the release PR ready for review
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          PR_HEAD: ${{ steps.release.outputs.pr_head }}
-        run: |
-          gh api "repos/amplitude/Amplitude-Kotlin/statuses/$PR_HEAD" \
-            -f state=success -f context=kotlin-release-prepared
+        run: node tools/semantic-release/prepare-pr.mjs ready "$RUNNER_TEMP/release-plan.json"
