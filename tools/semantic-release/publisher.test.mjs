@@ -162,6 +162,13 @@ test("keeps credentials out of the preview and uses the draft only after its che
   const download = prepare.jobs.prepare.steps.find((step) => step.uses?.startsWith("actions/download-artifact"));
   assert.equal(download.with["artifact-ids"], "${{ needs.draft.outputs.draft_artifact_id }}");
   assert.equal(download.with["merge-multiple"], true);
+  const token = prepare.jobs.prepare.steps.find(({ id }) => id === "token");
+  assert.equal(prepare.jobs.prepare.steps.some(({ name }) => name === "Require release token configuration"), false);
+  const prepareIdentity = "sdk-publisher-amplitude-kotlin-prepare";
+  const preparePolicy = load(readFileSync(
+    new URL("../../.github/chainguard/" + prepareIdentity + ".sts.yaml", import.meta.url), "utf8"));
+  assert.equal(token.with.domain, preparePolicy.audience);
+  assert.equal(token.with.identity, prepareIdentity);
 });
 
 for (const lane of ["analytics", "unified"]) {
@@ -231,10 +238,37 @@ test("marks the release PR ready as the final step after uploading its receipt",
   assert.equal(ready.run, 'node tools/semantic-release/prepare-pr.mjs ready "$RUNNER_TEMP/release-plan.json"');
 });
 
-test("the prepare token policy trusts only the prepare job's environment", () => {
-  const file = new URL("../../.github/chainguard/sdk-publisher-amplitude-kotlin-prepare.sts.yaml", import.meta.url);
-  const policy = load(readFileSync(file, "utf8"));
-  const { environment } = workflow("publisher-prepare").jobs.prepare;
-  assert.ok(policy.subject.endsWith(":environment:" + environment));
-  assert.deepEqual(policy.permissions, { contents: "write", pull_requests: "write" });
+const tokenPolicies = {
+  prepare: {
+    permissions: { contents: "write", pull_requests: "write" },
+    claims: {
+      repository_visibility: "private", event_name: "workflow_dispatch", ref: "refs/heads/main", run_attempt: "1",
+      workflow_ref: "amplitude/sdk-publisher/.github/workflows/amplitude-kotlin.yml@refs/heads/main",
+      job_workflow_ref: "amplitude/Amplitude-Kotlin/.github/workflows/publisher-prepare.yml@" + "a".repeat(40),
+    },
+  },
+  publish: {
+    permissions: { contents: "write" },
+    claims: {
+      repository_visibility: "private", event_name: "workflow_dispatch", ref: "refs/heads/main", run_attempt: "1",
+      workflow_ref: "amplitude/sdk-publisher/.github/workflows/amplitude-kotlin-publish.yml@refs/heads/main",
+      job_workflow_ref: "amplitude/sdk-publisher/.github/workflows/amplitude-kotlin-publish.yml@refs/heads/main",
+    },
+  },
+};
+
+test("the release token policies trust only their own jobs and environments", () => {
+  const prepareEnvironment = workflow("publisher-prepare").jobs.prepare.environment;
+  for (const [name, { permissions, claims }] of Object.entries(tokenPolicies)) {
+    const policy = load(readFileSync(
+      new URL("../../.github/chainguard/sdk-publisher-amplitude-kotlin-" + name + ".sts.yaml", import.meta.url), "utf8"));
+    const environment = name === "prepare" ? prepareEnvironment : "amplitude-kotlin-github-publish";
+    assert.ok(policy.subject.endsWith(":environment:" + environment));
+    assert.deepEqual(policy.permissions, permissions);
+    const matches = (sample) => Object.entries(policy.claim_pattern)
+      .every(([claim, pattern]) => new RegExp(pattern).test(sample[claim] ?? ""));
+    assert.ok(matches(claims));
+    assert.ok(!matches({ ...claims, ref: "refs/heads/feature" }));
+    assert.ok(!matches({ ...claims, run_attempt: "2" }));
+  }
 });

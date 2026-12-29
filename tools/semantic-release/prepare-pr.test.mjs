@@ -88,6 +88,7 @@ async function fixture(t, lane = "analytics") {
       assert.equal(body.base, "main");
       assert.equal(body.draft, true);
       assert.match(body.title, new RegExp(tag + "$"));
+      assert.match(body.body, /never mark it ready by hand/);
       state.pulls.push(state.pr);
       return state.pr;
     }

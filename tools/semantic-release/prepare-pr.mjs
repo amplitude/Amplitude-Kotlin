@@ -95,7 +95,10 @@ export async function prepareReleasePr({ api = github, draftDir, sourceSha, work
   const pr = pulls[0] ?? await api(repo + "/pulls", {
     body: {
       title, base: "main", head: branch, draft: true,
-      body: "Update the version and changelog for " + draft.tag + ".\n\nSource commit: `" + sourceSha + "`.",
+      body: "Update the version and changelog for " + draft.tag + ".\n\nSource commit: `" + sourceSha + "`.\n\n" +
+        "Prepare marks this PR ready once its receipt is saved, so never mark it ready by hand. Merge it " +
+        "as the next change on `main`. If prepare failed or `main` moved first, close this PR, delete its " +
+        "branch and run prepare again.",
     },
   });
   assert(Number.isSafeInteger(pr.number) && pr.number > 0 && pr.state === "open" &&
