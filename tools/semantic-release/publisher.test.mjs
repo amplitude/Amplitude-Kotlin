@@ -235,3 +235,11 @@ test("requires a receipt status from the trusted app on the release PR head", ()
   assert.equal(check(3, "success"), 1);
   assert.equal(check(2, "pending"), 1);
 });
+
+test("the prepare token policy trusts only the prepare job's environment", () => {
+  const file = new URL("../../.github/chainguard/sdk-publisher-amplitude-kotlin-prepare.sts.yaml", import.meta.url);
+  const policy = load(readFileSync(file, "utf8"));
+  const { environment } = workflow("publisher-prepare").jobs.prepare;
+  assert.ok(policy.subject.endsWith(":environment:" + environment));
+  assert.deepEqual(policy.permissions, { contents: "write", pull_requests: "write", statuses: "write" });
+});

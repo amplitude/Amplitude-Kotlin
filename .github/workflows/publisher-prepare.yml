@@ -33,7 +33,7 @@ jobs:
     if: github.run_attempt == '1' && needs.draft.outputs.draft_artifact_id != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: kotlin-release-prepare
+    environment: amplitude-kotlin-github-prepare
     permissions:
       id-token: write
     steps:
