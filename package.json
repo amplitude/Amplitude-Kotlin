@@ -15,7 +15,7 @@
     "semver": "7.8.6"
   },
   "devDependencies": {
-    "js-yaml": "4.3.2"
+    "js-yaml": "4.3.3"
   },
   "overrides": {
     "semantic-release": {
