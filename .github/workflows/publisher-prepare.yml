@@ -31,9 +31,9 @@ jobs:
   prepare:
     needs: draft
     if: github.run_attempt == '1' && needs.draft.outputs.draft_artifact_id != ''
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
-    environment: kotlin-release-prepare
+    environment: amplitude-kotlin-github-prepare
     permissions:
       id-token: write
     steps:
@@ -44,28 +44,26 @@ jobs:
           ref: ${{ job.workflow_sha }}
           persist-credentials: false
 
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           artifact-ids: ${{ needs.draft.outputs.draft_artifact_id }}
           path: ${{ runner.temp }}/release-draft
           merge-multiple: true
 
-      - name: Require release token configuration
-        shell: bash
-        env:
-          BROKER_DOMAIN: ${{ vars.RELEASE_TOKEN_BROKER }}
-          BROKER_IDENTITY: ${{ vars.RELEASE_TOKEN_IDENTITY }}
-        run: test -n "$BROKER_DOMAIN" && test -n "$BROKER_IDENTITY"
-
       - name: Get a release PR token
         id: token
         uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
         with:
-          domain: ${{ vars.RELEASE_TOKEN_BROKER }}
-          identity: ${{ vars.RELEASE_TOKEN_IDENTITY }}
+          domain: octo-sts.ops.amplitude.com
+          identity: sdk-publisher-amplitude-kotlin-prepare
           scope: amplitude/Amplitude-Kotlin
 
-      - name: Open or reuse the signed release PR
+      - name: Open a draft release PR or reuse an existing PR
         id: release
         shell: bash
         env:
@@ -83,10 +81,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Confirm release preparation on the PR head
+      # Keep new release PRs in draft until the receipt is uploaded.
+      - name: Mark the release PR ready for review
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          PR_HEAD: ${{ steps.release.outputs.pr_head }}
-        run: |
-          gh api "repos/amplitude/Amplitude-Kotlin/statuses/$PR_HEAD" \
-            -f state=success -f context=kotlin-release-prepared
+        run: node tools/semantic-release/prepare-pr.mjs ready "$RUNNER_TEMP/release-plan.json"

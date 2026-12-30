@@ -1,0 +1,12 @@
+issuer: https://token.actions.githubusercontent.com
+audience: octo-sts.ops.amplitude.com
+subject: repo:amplitude@2291562/sdk-publisher@1463082312:environment:amplitude-kotlin-github-publish
+claim_pattern:
+  repository_visibility: '^private$'
+  event_name: '^workflow_dispatch$'
+  ref: '^refs/heads/main$'
+  run_attempt: '^1$'
+  workflow_ref: '^amplitude/sdk-publisher/\.github/workflows/amplitude-kotlin-publish\.yml@refs/heads/main$'
+  job_workflow_ref: '^amplitude/sdk-publisher/\.github/workflows/amplitude-kotlin-publish\.yml@refs/heads/main$'
+permissions:
+  contents: write

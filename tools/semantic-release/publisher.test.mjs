@@ -157,10 +157,18 @@ test("keeps credentials out of the preview and uses the draft only after its che
   assert.match(plan.jobs.plan.steps.find(({ id }) => id === "draft").if, /inputs.export_draft &&/);
   assert.equal(prepare.jobs.draft.with.export_draft, true);
   assert.equal(prepare.jobs.prepare.needs, "draft");
+  assert.equal(prepare.jobs.prepare["runs-on"], "blacksmith-2vcpu-ubuntu-2404");
   assert.deepEqual(prepare.jobs.prepare.permissions, { "id-token": "write" });
   const download = prepare.jobs.prepare.steps.find((step) => step.uses?.startsWith("actions/download-artifact"));
   assert.equal(download.with["artifact-ids"], "${{ needs.draft.outputs.draft_artifact_id }}");
   assert.equal(download.with["merge-multiple"], true);
+  const token = prepare.jobs.prepare.steps.find(({ id }) => id === "token");
+  assert.equal(prepare.jobs.prepare.steps.some(({ name }) => name === "Require release token configuration"), false);
+  const prepareIdentity = "sdk-publisher-amplitude-kotlin-prepare";
+  const preparePolicy = load(readFileSync(
+    new URL("../../.github/chainguard/" + prepareIdentity + ".sts.yaml", import.meta.url), "utf8"));
+  assert.equal(token.with.domain, preparePolicy.audience);
+  assert.equal(token.with.identity, prepareIdentity);
 });
 
 for (const lane of ["analytics", "unified"]) {
@@ -216,22 +224,51 @@ test("rejects symlinks and mutable workflow references", async (t) => {
   assert.equal(git("status", "--porcelain"), "");
 });
 
-
-test("requires a receipt status from the trusted app on the release PR head", () => {
-  const ci = workflow("pull-request-test");
+test("marks the release PR ready as the final step after uploading its receipt", () => {
   const prepare = workflow("publisher-prepare").jobs.prepare;
   assert.match(prepare.if, /github.run_attempt == '1'/);
-  const status = prepare.steps.at(-1);
-  assert.equal(status.env.PR_HEAD, "${{ steps.release.outputs.pr_head }}");
-  assert.match(status.run, /context=kotlin-release-prepared/);
-  assert.match(prepare.steps.at(-2).uses, /^actions\/upload-artifact@/);
-  const gate = ci.jobs.build.steps.find((step) => step.name?.startsWith("Require the trusted prepare receipt"));
-  assert.equal(gate.env.PR_HEAD, "${{ github.event.pull_request.head.sha }}");
-  const env = { PATH: process.env.PATH, PR_HEAD: "a".repeat(40), PREPARE_BOT_ID: "2" };
-  const check = (id, state) => spawnSync("bash", ["-eo", "pipefail", "-c", 'response=$(cat); gh() { printf "%s" "$response"; }; sleep() { :; };\n' + gate.run], {
-    env, input: JSON.stringify([{ context: "kotlin-release-prepared", creator: { id }, state }]),
-  }).status;
-  assert.equal(check(2, "success"), 0);
-  assert.equal(check(3, "success"), 1);
-  assert.equal(check(2, "pending"), 1);
+  const [open, upload, ready] = prepare.steps.slice(-3);
+  assert.equal(open.id, "release");
+  assert.match(upload.uses, /^actions\/upload-artifact@/);
+  assert.equal(upload.with.path, "${{ runner.temp }}/release-plan.json");
+  assert.equal(upload.with["if-no-files-found"], "error");
+  assert.equal(upload["continue-on-error"], undefined);
+  assert.equal(ready.if, undefined);
+  assert.equal(ready.env.GH_TOKEN, "${{ steps.token.outputs.token }}");
+  assert.equal(ready.run, 'node tools/semantic-release/prepare-pr.mjs ready "$RUNNER_TEMP/release-plan.json"');
+});
+
+const tokenPolicies = {
+  prepare: {
+    permissions: { contents: "write", pull_requests: "write" },
+    claims: {
+      repository_visibility: "private", event_name: "workflow_dispatch", ref: "refs/heads/main", run_attempt: "1",
+      workflow_ref: "amplitude/sdk-publisher/.github/workflows/amplitude-kotlin.yml@refs/heads/main",
+      job_workflow_ref: "amplitude/Amplitude-Kotlin/.github/workflows/publisher-prepare.yml@" + "a".repeat(40),
+    },
+  },
+  publish: {
+    permissions: { contents: "write" },
+    claims: {
+      repository_visibility: "private", event_name: "workflow_dispatch", ref: "refs/heads/main", run_attempt: "1",
+      workflow_ref: "amplitude/sdk-publisher/.github/workflows/amplitude-kotlin-publish.yml@refs/heads/main",
+      job_workflow_ref: "amplitude/sdk-publisher/.github/workflows/amplitude-kotlin-publish.yml@refs/heads/main",
+    },
+  },
+};
+
+test("the release token policies trust only their own jobs and environments", () => {
+  const prepareEnvironment = workflow("publisher-prepare").jobs.prepare.environment;
+  for (const [name, { permissions, claims }] of Object.entries(tokenPolicies)) {
+    const policy = load(readFileSync(
+      new URL("../../.github/chainguard/sdk-publisher-amplitude-kotlin-" + name + ".sts.yaml", import.meta.url), "utf8"));
+    const environment = name === "prepare" ? prepareEnvironment : "amplitude-kotlin-github-publish";
+    assert.ok(policy.subject.endsWith(":environment:" + environment));
+    assert.deepEqual(policy.permissions, permissions);
+    const matches = (sample) => Object.entries(policy.claim_pattern)
+      .every(([claim, pattern]) => new RegExp(pattern).test(sample[claim] ?? ""));
+    assert.ok(matches(claims));
+    assert.ok(!matches({ ...claims, ref: "refs/heads/feature" }));
+    assert.ok(!matches({ ...claims, run_attempt: "2" }));
+  }
 });

@@ -94,8 +94,11 @@ export async function prepareReleasePr({ api = github, draftDir, sourceSha, work
   assert(pulls.length <= 1, "Multiple release PRs use the same branch");
   const pr = pulls[0] ?? await api(repo + "/pulls", {
     body: {
-      title, base: "main", head: branch,
-      body: "Update the version and changelog for " + draft.tag + ".\n\nSource commit: `" + sourceSha + "`.",
+      title, base: "main", head: branch, draft: true,
+      body: "Update the version and changelog for " + draft.tag + ".\n\nSource commit: `" + sourceSha + "`.\n\n" +
+        "Prepare marks this PR ready once its receipt is saved, so never mark it ready by hand. Merge it " +
+        "as the next change on `main`. If prepare failed, start a new prepare run with the same source commit. " +
+        "If `main` moved first, close this PR, delete its branch and prepare from the new commit.",
     },
   });
   assert(Number.isSafeInteger(pr.number) && pr.number > 0 && pr.state === "open" &&
@@ -105,10 +108,32 @@ export async function prepareReleasePr({ api = github, draftDir, sourceSha, work
   return { ...draft, releasePr: pr.number, prHeadSha: head };
 }
 
+export async function markReleasePrReady({ api = github, releasePr, prHeadSha }) {
+  assert(Number.isSafeInteger(releasePr) && releasePr > 0 && sha.test(prHeadSha), "Invalid release PR receipt");
+  const pr = await api(repo + "/pulls/" + releasePr);
+  assert(pr.state === "open", "Release PR is closed");
+  assert.equal(pr.head.sha, prHeadSha, "Release PR head changed after preparation");
+  if (!pr.draft) return;
+
+  const result = await api("/graphql", {
+    body: {
+      query: "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }",
+      variables: { id: pr.node_id },
+    },
+  });
+  assert(!result.errors && result.data?.markPullRequestReadyForReview?.pullRequest?.isDraft === false,
+    "GitHub could not mark the release PR ready for review");
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [, , draftDir, planFile] = process.argv;
-  const { SOURCE_SHA: sourceSha, WORKFLOW_SHA: workflowSha, LANE: lane, GITHUB_OUTPUT } = process.env;
-  const plan = await prepareReleasePr({ draftDir, sourceSha, workflowSha, lane });
-  await writeFile(planFile, JSON.stringify(plan));
-  await appendFile(GITHUB_OUTPUT, `release_pr=${plan.releasePr}\npr_head=${plan.prHeadSha}\n`);
+  const [, , commandOrDraftDir, planFile] = process.argv;
+  if (commandOrDraftDir === "ready") {
+    const { releasePr, prHeadSha } = JSON.parse(await readFile(planFile, "utf8"));
+    await markReleasePrReady({ releasePr, prHeadSha });
+  } else {
+    const { SOURCE_SHA: sourceSha, WORKFLOW_SHA: workflowSha, LANE: lane, GITHUB_OUTPUT } = process.env;
+    const plan = await prepareReleasePr({ draftDir: commandOrDraftDir, sourceSha, workflowSha, lane });
+    await writeFile(planFile, JSON.stringify(plan));
+    await appendFile(GITHUB_OUTPUT, `release_pr=${plan.releasePr}\n`);
+  }
 }
