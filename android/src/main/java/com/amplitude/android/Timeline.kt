@@ -2,6 +2,7 @@ package com.amplitude.android
 
 import com.amplitude.android.Amplitude.Companion.END_SESSION_EVENT
 import com.amplitude.android.Amplitude.Companion.START_SESSION_EVENT
+import com.amplitude.core.RestrictedAmplitudeFeature
 import com.amplitude.core.Storage
 import com.amplitude.core.Storage.Constants
 import com.amplitude.core.Storage.Constants.LAST_EVENT_ID
@@ -19,6 +20,7 @@ private const val DEFAULT_SESSION_ID = -1L
 private const val DEFAULT_EVENT_ID_OR_TIME = 0L
 
 @Deprecated("Not intended for public use. Will be internal in a future release.")
+@OptIn(RestrictedAmplitudeFeature::class)
 public class Timeline(
     private val initialSessionId: Long? = null,
 ) : Timeline() {
@@ -83,7 +85,8 @@ public class Timeline(
      * Enqueue an event to be processed by the timeline.
      */
     override fun process(incomingEvent: BaseEvent) {
-        if (!(amplitude as Amplitude).isActive) {
+        val androidAmplitude = amplitude as Amplitude
+        if (!androidAmplitude.isActive) {
             amplitude.logger.debug(
                 "Dropping event '${incomingEvent.eventType}': this Amplitude instance was replaced.",
             )
@@ -94,14 +97,20 @@ public class Timeline(
             incomingEvent.timestamp = System.currentTimeMillis()
         }
 
-        val result = eventMessageChannel.trySend(EventQueueMessage.Event(incomingEvent))
+        // Keep the startup fallback only until identity is restored or explicitly set.
+        val sessionIdentity = androidAmplitude.currentUserIdSnapshot()
+        if (sessionIdentity != null) incomingEvent.captureUserId(sessionIdentity.userId)
+        val message = EventQueueMessage.Event(incomingEvent).also { it.sessionIdentity = sessionIdentity }
+        val result = eventMessageChannel.trySend(message)
         if (result.isFailure) {
             amplitude.logger.error("Failed to enqueue event: ${incomingEvent.eventType}. Channel is closed or full.")
         }
     }
 
     internal fun onEnterForeground(timestamp: Long) {
-        eventMessageChannel.trySend(EventQueueMessage.EnterForeground(timestamp))
+        val identity = (amplitude as Amplitude).currentUserIdSnapshot()
+        val message = EventQueueMessage.EnterForeground(timestamp).also { it.sessionIdentity = identity }
+        eventMessageChannel.trySend(message)
     }
 
     internal fun onExitForeground(timestamp: Long) {
@@ -118,12 +127,12 @@ public class Timeline(
                 if (!foreground.get()) {
                     sessionPendingForegroundCheck = true
                 }
-                val stopAndStartSessionEvents = startNewSessionIfNeeded(message.timestamp)
+                val stopAndStartSessionEvents = startNewSessionIfNeeded(message.timestamp, message.sessionIdentity)
                 foreground.set(true)
                 processAndPersistEvents(stopAndStartSessionEvents)
             }
             is EventQueueMessage.Event -> {
-                processEvent(message.event)
+                processEvent(message.event, message.sessionIdentity)
             }
             is EventQueueMessage.ExitForeground -> {
                 if (!ownsSessions()) return
@@ -141,7 +150,7 @@ public class Timeline(
      */
     private fun ownsSessions(): Boolean = (amplitude as Amplitude).isActive
 
-    private suspend fun processEvent(event: BaseEvent) {
+    private suspend fun processEvent(event: BaseEvent, sessionIdentity: UserIdSnapshot?) {
         val eventTimestamp = event.timestamp ?: System.currentTimeMillis()
 
         when (event.eventType) {
@@ -158,7 +167,7 @@ public class Timeline(
 
             else -> {
                 if (event.sessionId != DEFAULT_SESSION_ID && ownsSessions()) {
-                    val stopAndStartSessionEvents = startNewSessionIfNeeded(eventTimestamp)
+                    val stopAndStartSessionEvents = startNewSessionIfNeeded(eventTimestamp, sessionIdentity)
                     processAndPersistEvents(stopAndStartSessionEvents)
                 }
             }
@@ -186,7 +195,7 @@ public class Timeline(
         }
     }
 
-    private suspend fun startNewSessionIfNeeded(timestamp: Long): List<BaseEvent> {
+    private suspend fun startNewSessionIfNeeded(timestamp: Long, sessionIdentity: UserIdSnapshot?): List<BaseEvent> {
         if (amplitude.optOut) {
             return emptyList()
         }
@@ -197,7 +206,7 @@ public class Timeline(
             refreshSessionTime(timestamp)
             return emptyList()
         }
-        return startNewSession(timestamp)
+        return startNewSession(timestamp, sessionIdentity)
     }
 
     private suspend fun setSessionId(timestamp: Long) {
@@ -207,7 +216,7 @@ public class Timeline(
         (amplitude as Amplitude).notifySessionIdChanged(timestamp)
     }
 
-    private suspend fun startNewSession(timestamp: Long): List<BaseEvent> {
+    private suspend fun startNewSession(timestamp: Long, sessionIdentity: UserIdSnapshot?): List<BaseEvent> {
         val sessionEvents = mutableListOf<BaseEvent>()
         val amplitude = (amplitude as? Amplitude) ?: return emptyList()
         val trackingSessionEvents = amplitude.autocaptureManager.state.value.sessions
@@ -218,6 +227,7 @@ public class Timeline(
             sessionEndEvent.eventType = END_SESSION_EVENT
             sessionEndEvent.timestamp = lastEventTime.takeIf { lastEventTime > DEFAULT_EVENT_ID_OR_TIME }
             sessionEndEvent.sessionId = sessionId
+            sessionIdentity?.let { sessionEndEvent.captureUserId(it.userId) }
             sessionEvents.add(sessionEndEvent)
         }
 
@@ -229,6 +239,7 @@ public class Timeline(
             sessionStartEvent.eventType = START_SESSION_EVENT
             sessionStartEvent.timestamp = timestamp
             sessionStartEvent.sessionId = sessionId
+            sessionIdentity?.let { sessionStartEvent.captureUserId(it.userId) }
             sessionEvents.add(sessionStartEvent)
         }
 
@@ -261,11 +272,17 @@ public class Timeline(
     }
 }
 
+internal data class UserIdSnapshot(val userId: String?)
+
 @Deprecated("Not intended for public use. Will be internal in a future release.")
 public sealed class EventQueueMessage {
-    public data class Event(val event: BaseEvent) : EventQueueMessage()
+    public data class Event(val event: BaseEvent) : EventQueueMessage() {
+        internal var sessionIdentity: UserIdSnapshot? = null
+    }
 
-    public data class EnterForeground(val timestamp: Long) : EventQueueMessage()
+    public data class EnterForeground(val timestamp: Long) : EventQueueMessage() {
+        internal var sessionIdentity: UserIdSnapshot? = null
+    }
 
     public data class ExitForeground(val timestamp: Long) : EventQueueMessage()
 }

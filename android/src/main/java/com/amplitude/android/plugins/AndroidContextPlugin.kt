@@ -130,7 +130,7 @@ public open class AndroidContextPlugin : Plugin {
         }
         if (event.userId == null || event.deviceId == null) {
             val identity = amplitude.identity
-            if (event.userId == null) event.userId = identity.userId
+            if (event.userId == null && !event.hasCapturedUserId) event.userId = identity.userId
             if (event.deviceId == null) event.deviceId = identity.deviceId
         }
         val trackingOptions = effectiveTrackingOptions(configuration)

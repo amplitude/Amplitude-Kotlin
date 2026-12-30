@@ -3,6 +3,7 @@ package com.amplitude.core.platform.plugins
 import com.amplitude.core.Amplitude
 import com.amplitude.core.Configuration
 import com.amplitude.core.Constants
+import com.amplitude.core.RestrictedAmplitudeFeature
 import com.amplitude.core.events.BaseEvent
 import com.amplitude.core.platform.Plugin
 import java.util.UUID
@@ -35,6 +36,7 @@ public open class ContextPlugin : Plugin {
         }
     }
 
+    @OptIn(RestrictedAmplitudeFeature::class)
     private fun applyContextData(event: BaseEvent) {
         event.timestamp ?: let {
             event.timestamp = System.currentTimeMillis()
@@ -47,7 +49,7 @@ public open class ContextPlugin : Plugin {
         }
         if (event.userId == null || event.deviceId == null) {
             val identity = amplitude.identity
-            if (event.userId == null) event.userId = identity.userId
+            if (event.userId == null && !event.hasCapturedUserId) event.userId = identity.userId
             if (event.deviceId == null) event.deviceId = identity.deviceId
         }
         event.partnerId ?: let {

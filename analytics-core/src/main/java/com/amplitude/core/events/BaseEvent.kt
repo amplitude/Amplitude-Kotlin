@@ -1,5 +1,7 @@
 package com.amplitude.core.events
 
+import com.amplitude.core.RestrictedAmplitudeFeature
+
 /**
  * BaseEvent for SDK
  */
@@ -9,6 +11,16 @@ public open class BaseEvent : EventOptions(), AnalyticsEvent {
     public var userProperties: MutableMap<String, Any?>? = null
     public var groups: MutableMap<String, Any?>? = null
     public var groupProperties: MutableMap<String, Any?>? = null
+
+    @RestrictedAmplitudeFeature
+    public var hasCapturedUserId: Boolean = false
+        private set
+
+    @RestrictedAmplitudeFeature
+    public fun captureUserId(userId: String?) {
+        if (!hasCapturedUserId && this.userId == null) this.userId = userId
+        hasCapturedUserId = true
+    }
 
     public fun mergeEventOptions(options: EventOptions) {
         options.userId?.let { userId = it }
