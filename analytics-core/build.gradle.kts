@@ -68,7 +68,8 @@ dependencies {
     // MAIN DEPS
     compileOnly(libs.json)
     compileOnly(libs.okhttp)
-    implementation(libs.coroutines.core)
+    // Amplitude exposes coroutine types. Examples: isBuilt, amplitudeScope, and signalFlow.
+    api(libs.coroutines.core)
 
     testImplementation(libs.json)
     testImplementation(libs.mockk)
