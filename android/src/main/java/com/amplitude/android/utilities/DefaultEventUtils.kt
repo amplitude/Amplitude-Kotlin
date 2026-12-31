@@ -13,7 +13,9 @@ import com.amplitude.android.Configuration
 import com.amplitude.android.Constants
 import com.amplitude.android.internal.fragments.FragmentActivityHandler.registerFragmentLifecycleCallbacks
 import com.amplitude.android.internal.fragments.FragmentActivityHandler.unregisterFragmentLifecycleCallbacks
+import com.amplitude.core.RestrictedAmplitudeFeature
 import com.amplitude.core.Storage
+import com.amplitude.core.events.BaseEvent
 import com.amplitude.android.Constants.EventProperties as ConstantsEventProperties
 import com.amplitude.android.Constants.EventTypes as ConstantsEventTypes
 
@@ -49,17 +51,19 @@ public class DefaultEventUtils(
         currentBuild: String,
         previousVersion: String?,
         previousBuild: String?,
+        context: LifecycleEventContext? = null,
     ) {
         if (previousBuild == null) {
-            amplitude.track(
+            trackLifecycle(
                 ConstantsEventTypes.APPLICATION_INSTALLED,
                 mapOf(
                     ConstantsEventProperties.VERSION to currentVersion,
                     ConstantsEventProperties.BUILD to currentBuild,
                 ),
+                context,
             )
         } else if (currentBuild != previousBuild) {
-            amplitude.track(
+            trackLifecycle(
                 ConstantsEventTypes.APPLICATION_UPDATED,
                 mapOf(
                     ConstantsEventProperties.PREVIOUS_VERSION to previousVersion,
@@ -67,12 +71,13 @@ public class DefaultEventUtils(
                     ConstantsEventProperties.VERSION to currentVersion,
                     ConstantsEventProperties.BUILD to currentBuild,
                 ),
+                context,
             )
         }
     }
 
-    internal fun trackAppOpenedEvent(isFromBackground: Boolean) {
-        trackAppOpenedEvent(packageInfo, isFromBackground)
+    internal fun trackAppOpenedEvent(isFromBackground: Boolean, context: LifecycleEventContext? = null) {
+        trackAppOpenedEvent(packageInfo, isFromBackground, context)
     }
 
     @Deprecated(
@@ -82,21 +87,51 @@ public class DefaultEventUtils(
         packageInfo: PackageInfo,
         isFromBackground: Boolean,
     ) {
+        trackAppOpenedEvent(packageInfo, isFromBackground, null)
+    }
+
+    private fun trackAppOpenedEvent(
+        packageInfo: PackageInfo,
+        isFromBackground: Boolean,
+        context: LifecycleEventContext?,
+    ) {
         val currentVersion = packageInfo.versionName
         val currentBuild = packageInfo.getVersionCode().toString()
 
-        amplitude.track(
+        trackLifecycle(
             ConstantsEventTypes.APPLICATION_OPENED,
-            mapOf(
+            context?.eventProperties.orEmpty() + mapOf(
                 ConstantsEventProperties.FROM_BACKGROUND to isFromBackground,
                 ConstantsEventProperties.VERSION to currentVersion,
                 ConstantsEventProperties.BUILD to currentBuild,
             ),
+            context,
         )
     }
 
     public fun trackAppBackgroundedEvent() {
-        amplitude.track(ConstantsEventTypes.APPLICATION_BACKGROUNDED)
+        trackAppBackgroundedEvent(null)
+    }
+
+    internal fun trackAppBackgroundedEvent(context: LifecycleEventContext?) {
+        trackLifecycle(ConstantsEventTypes.APPLICATION_BACKGROUNDED, null, context)
+    }
+
+    @OptIn(RestrictedAmplitudeFeature::class)
+    private fun trackLifecycle(
+        eventType: String,
+        properties: Map<String, Any?>?,
+        context: LifecycleEventContext?,
+    ) {
+        if (context == null) {
+            amplitude.track(eventType, properties)
+            return
+        }
+        val event = BaseEvent()
+        event.eventType = eventType
+        event.eventProperties = properties?.toMutableMap()
+        event.captureUserId(context.userId)
+        amplitude.track(event)
     }
 
     public fun trackDeepLinkOpenedEvent(activity: Activity) {

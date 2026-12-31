@@ -9,16 +9,19 @@ import com.amplitude.android.AutocaptureState
 import com.amplitude.android.Configuration
 import com.amplitude.android.FrustrationInteractionsDetector
 import com.amplitude.android.GuardedAmplitudeFeature
+import com.amplitude.android.UserIdSnapshot
 import com.amplitude.android.InteractionType.DeadClick
 import com.amplitude.android.InteractionType.RageClick
 import com.amplitude.android.internal.gestures.WindowCallbackManager
 import com.amplitude.android.utilities.ActivityCallbackType
 import com.amplitude.android.utilities.ActivityLifecycleObserver
 import com.amplitude.android.utilities.DefaultEventUtils
+import com.amplitude.android.utilities.LifecycleEventContext
 import com.amplitude.android.utilities.ProcessLifecycleObserver
 import com.amplitude.android.utilities.getVersionCode
 import com.amplitude.android.utilities.onChanged
 import com.amplitude.android.utilities.runCatchingCancellable
+import com.amplitude.android.utilities.snapshotEventProperties
 import com.amplitude.core.Amplitude
 import com.amplitude.core.Storage
 import com.amplitude.core.platform.Plugin
@@ -65,6 +68,7 @@ public class AndroidLifecyclePlugin internal constructor(
     private var appInBackground = false
     private lateinit var pluginScope: CoroutineScope
     private var trackedAppLifecycleEvent = false
+    private var firstForegroundContext: LifecycleEventContext? = null
 
     // Keep the previous foreground's version until this process enters the foreground.
     @Volatile private var previousAppVersion: String? = null
@@ -112,6 +116,17 @@ public class AndroidLifecyclePlugin internal constructor(
         val observer = activityLifecycleObserver
         val weakPlugin = WeakReference(this)
         val processObserver = processLifecycleObserver
+        processObserver.captureContext = { foreground ->
+            val plugin = weakPlugin.get()
+            val identity = plugin?.androidAmplitude?.getUserId()
+            val properties =
+                if (foreground && plugin?.autocaptureState?.appLifecycles == true) {
+                    androidConfiguration.applicationOpenedProperties?.invoke()?.snapshotEventProperties().orEmpty()
+                } else {
+                    emptyMap()
+                }
+            LifecycleEventContext(identity, properties)
+        }
         pluginScope.launch(Dispatchers.Main.immediate) {
             processObserver.events
                 .onSubscription { processObserver.start() }
@@ -124,9 +139,9 @@ public class AndroidLifecyclePlugin internal constructor(
                         return@collect
                     }
                     if (transition.foreground) {
-                        plugin.onAppForeground(transition.timestamp)
+                        plugin.onAppForeground(transition.timestamp, transition.context)
                     } else {
-                        plugin.onAppBackground(transition.timestamp)
+                        plugin.onAppBackground(transition.timestamp, transition.context)
                     }
                 }
         }
@@ -158,9 +173,16 @@ public class AndroidLifecyclePlugin internal constructor(
         }
     }
 
-    private fun onAppForeground(timestamp: Long) {
+    private fun onAppForeground(timestamp: Long, context: LifecycleEventContext?) {
         if (!androidAmplitude.isActive) return
-        androidAmplitude.onEnterForeground(timestamp)
+        if (context != null) {
+            androidAmplitude.enterForeground(timestamp, UserIdSnapshot(context.userId))
+        } else {
+            androidAmplitude.onEnterForeground(timestamp)
+        }
+        if (!trackedAppLifecycleEvent && firstForegroundContext == null) {
+            firstForegroundContext = context
+        }
         appInForeground = true
         trackAppLifecycleEventIfNeeded()
         // Persist even when autocapture is disabled, but never consume an update in a background-only process.
@@ -168,17 +190,18 @@ public class AndroidLifecyclePlugin internal constructor(
         if (autocaptureState.appLifecycles) {
             defaultEventUtils.trackAppOpenedEvent(
                 isFromBackground = appInBackground,
+                context = context,
             )
         }
         appInBackground = false
     }
 
-    private fun onAppBackground(timestamp: Long) {
+    private fun onAppBackground(timestamp: Long, context: LifecycleEventContext?) {
         if (!androidAmplitude.isActive) return
         appInForeground = false
         // Enqueue Backgrounded before exiting so it belongs to the departing session.
         if (autocaptureState.appLifecycles) {
-            defaultEventUtils.trackAppBackgroundedEvent()
+            defaultEventUtils.trackAppBackgroundedEvent(context)
         }
         androidAmplitude.onExitForeground(timestamp)
         appInBackground = true
@@ -300,7 +323,9 @@ public class AndroidLifecyclePlugin internal constructor(
             currentBuild = packageInfo.getVersionCode().toString(),
             previousVersion = previousAppVersion,
             previousBuild = previousAppBuild,
+            context = firstForegroundContext,
         )
+        firstForegroundContext = null
     }
 
     /**

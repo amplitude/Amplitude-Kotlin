@@ -356,6 +356,10 @@ public open class Amplitude(
         return store.userId
     }
 
+    /** Maps the current user ID once it is restored or explicitly set, including an explicit null. */
+    protected fun <T : Any> mapKnownUserId(transform: (String?) -> T): T? =
+        identityCoordinator.mapKnownUserId(transform)
+
     /**
      * Sets a custom device id. <b>Note: only do this if you know what you are doing!</b>
      * Plugins are notified only when the value changes.
