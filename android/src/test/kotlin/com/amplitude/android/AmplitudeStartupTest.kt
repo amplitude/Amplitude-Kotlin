@@ -15,6 +15,7 @@ import com.amplitude.android.crash.CrashStorage
 import com.amplitude.android.crash.CrashTrackingEnabledStore
 import com.amplitude.android.crash.recordCrash
 import com.amplitude.android.plugins.AndroidLifecyclePlugin
+import com.amplitude.android.storage.AndroidStorageContextV3
 import com.amplitude.android.utilities.FakeAndroidAmplitude
 import com.amplitude.android.utilities.createFakeAmplitude
 import com.amplitude.android.utilities.setupMockAndroidContext
@@ -64,6 +65,28 @@ class AmplitudeStartupTest {
         unmockkConstructor(AndroidContextProvider::class)
         unmockkStatic(AndroidLifecyclePlugin::class)
     }
+
+    @Test
+    fun `accessing host diagnostics before the SDK build does not resolve Android storage`() =
+        runTest {
+            val application = mockApplication(crashTrackingEnabled = false)
+            val configuration =
+                configuration("diagnostics-lazy-storage", application).apply {
+                    storageProvider = AndroidStorageContextV3.eventsStorageProvider
+                }
+            val amplitude =
+                FakeAndroidAmplitude(
+                    configuration = configuration,
+                    androidTestDispatcher = StandardTestDispatcher(testScheduler),
+                    amplitudeScope = backgroundScope,
+                )
+
+            assertFalse(amplitude.isBuilt.isCompleted)
+            amplitude.amplitudeContext.diagnosticsClient.setTag("sdk.version", "test")
+
+            verify(exactly = 0) { application.getDir(any(), any()) }
+            verify(exactly = 0) { application.getSharedPreferences(any(), any()) }
+        }
 
     @Test
     fun `crash handler is not registered when the previous launch left crash tracking off`() =

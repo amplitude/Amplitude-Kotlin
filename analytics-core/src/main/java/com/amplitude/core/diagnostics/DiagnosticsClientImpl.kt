@@ -28,7 +28,7 @@ internal class DiagnosticsClientImpl(
     private val apiKey: String,
     private val serverZone: ServerZone,
     private val instanceName: String,
-    private val storageDirectory: File,
+    storageDirectory: Lazy<File>,
     private val logger: Logger,
     private val coroutineScope: CoroutineScope,
     private val networkIODispatcher: CoroutineDispatcher,
@@ -287,7 +287,10 @@ internal class DiagnosticsClientImpl(
 
         val sampleRate = sampleRate
         coroutineScope.launch(storageIODispatcher) {
-            val historicSnapshots = storage.loadAndClearPreviousSessions()
+            val historicSnapshots =
+                runCatchingCancellable { storage.loadAndClearPreviousSessions() }
+                    .onFailure { logger.error("DiagnosticsClient: Failed to load previous sessions: ${it.javaClass.name}") }
+                    .getOrElse { return@launch }
             for (snapshot in historicSnapshots) {
                 coroutineScope.launch(networkIODispatcher) {
                     uploadSnapshot(snapshot, sampleRate)

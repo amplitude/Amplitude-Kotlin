@@ -17,9 +17,12 @@ internal interface RemoteConfigStorage {
 
 /** Stores remote config in the analytics event [Storage] under the existing keys. */
 internal class StorageBackedRemoteConfigStorage(
-    private val storage: Storage,
+    private val getStorage: () -> Storage,
 ) : RemoteConfigStorage {
+    constructor(storage: Storage) : this({ storage })
+
     override fun read(): CachedRemoteConfig? {
+        val storage = getStorage()
         val configJson = storage.read(REMOTE_CONFIG)
         val timestamp = storage.read(REMOTE_CONFIG_TIMESTAMP)?.toLongOrNull()
         if (configJson == null && timestamp == null) return null
@@ -27,6 +30,7 @@ internal class StorageBackedRemoteConfigStorage(
     }
 
     override suspend fun write(value: CachedRemoteConfig) {
+        val storage = getStorage()
         storage.write(REMOTE_CONFIG, value.configJson)
         storage.write(REMOTE_CONFIG_TIMESTAMP, value.timestamp.toString())
     }

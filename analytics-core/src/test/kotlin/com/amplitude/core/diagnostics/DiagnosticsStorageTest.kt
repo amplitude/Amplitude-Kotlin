@@ -326,7 +326,7 @@ class DiagnosticsStorageTest {
 
     private fun createStorage(sessionStartAt: String): DiagnosticsStorage {
         return DiagnosticsStorage(
-            storageDirectory = storageDir,
+            storageDirectory = lazyOf(storageDir),
             instanceName = "test-instance",
             sessionStartAt = sessionStartAt,
             logger = testLogger,

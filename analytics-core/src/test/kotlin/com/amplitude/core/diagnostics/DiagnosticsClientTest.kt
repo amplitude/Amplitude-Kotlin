@@ -11,18 +11,24 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
@@ -33,6 +39,35 @@ private val HttpClient.Request.bodyText: String?
     get() = body?.joinToString(separator = "")
 
 class DiagnosticsClientTest {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `diagnostics defers the directory lookup until storage runs`(
+        @TempDir directory: File,
+    ) = runTest {
+        val storageDispatcher = StandardTestDispatcher(testScheduler)
+        var resolutions = 0
+        val storageDirectory = lazy { directory.also { resolutions++ } }
+        val client =
+            createClient(
+                httpClient = mockk(),
+                sampleRate = 0.0,
+                coroutineScope = backgroundScope,
+                storageDirectory = storageDirectory,
+                storageIODispatcher = storageDispatcher,
+            )
+        try {
+            client.setTag("sdk.version", "test")
+            assertEquals(0, resolutions)
+
+            runCurrent()
+            assertEquals(1, resolutions)
+            assertEquals(directory, storageDirectory.value)
+            assertEquals(1, resolutions)
+        } finally {
+            client.close()
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `upload failures log only the response status or transport exception class`(transportFailure: Boolean) =
@@ -589,18 +624,18 @@ class DiagnosticsClientTest {
         serverZone: ServerZone = ServerZone.US,
         coroutineScope: CoroutineScope = CoroutineScope(Dispatchers.Default),
         logger: Logger = mockk(relaxed = true),
+        storageDirectory: Lazy<File> = lazy { File.createTempFile("diagnostics", "test").parentFile },
+        storageIODispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): DiagnosticsClientImpl {
-        val storageDir = File.createTempFile("diagnostics", "test").parentFile
-
         return DiagnosticsClientImpl(
             apiKey = "test-api-key",
             serverZone = serverZone,
             instanceName = "test-instance",
-            storageDirectory = storageDir,
+            storageDirectory = storageDirectory,
             logger = logger,
             coroutineScope = coroutineScope,
             networkIODispatcher = Dispatchers.IO,
-            storageIODispatcher = Dispatchers.IO,
+            storageIODispatcher = storageIODispatcher,
             remoteConfigClient = null,
             httpClient = httpClient,
             contextProvider = contextProvider,
