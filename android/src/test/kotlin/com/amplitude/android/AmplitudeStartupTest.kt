@@ -132,7 +132,7 @@ class AmplitudeStartupTest {
         }
 
     @Test
-    fun `crash handler is registered when local diagnostics is disabled but the previous run enabled tracking`() =
+    fun `local diagnostics disablement overrides cached crash tracking`() =
         runTest {
             val originalHandler = Thread.getDefaultUncaughtExceptionHandler()
             val application = mockApplication(crashTrackingEnabled = true)
@@ -148,11 +148,34 @@ class AmplitudeStartupTest {
                 )
 
                 advanceUntilIdle()
-                assertNotSame(originalHandler, Thread.getDefaultUncaughtExceptionHandler())
-                advanceUntilIdle()
+                assertSame(originalHandler, Thread.getDefaultUncaughtExceptionHandler())
+                verify(exactly = 0) { application.getSharedPreferences("amplitude_crash_tracking", any()) }
             } finally {
                 Thread.setDefaultUncaughtExceptionHandler(originalHandler)
             }
+        }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.R])
+    fun `disabled diagnostics leave prior crash data untouched and skip historical ANRs`() =
+        runTest {
+            val instanceName = "diagnostics-off-prior-crash"
+            val application = mockApplication(crashTrackingEnabled = false)
+            val activityManager = mockk<ActivityManager>(relaxed = true)
+            every { application.getSystemService(Context.ACTIVITY_SERVICE) } returns activityManager
+            val crashStorage = CrashStorage(application, instanceName)
+            crashStorage.saveCrashReport(RuntimeException("previous launch"))
+
+            val amplitude =
+                createFakeAmplitude(
+                    scheduler = testScheduler,
+                    configuration = configuration(instanceName, application, enableDiagnostics = false),
+                )
+            advanceUntilIdle()
+
+            assertTrue(amplitude.isBuilt.isCompleted)
+            verify(exactly = 0) { activityManager.getHistoricalProcessExitReasons(any(), any(), any()) }
+            assertTrue(crashStorage.consumePreviousCrash()?.contains("previous launch") == true)
         }
 
     @Test
@@ -411,6 +434,7 @@ class AmplitudeStartupTest {
         identifyInterceptStorageProvider = InMemoryStorageProvider(),
         identityStorageProvider = IMIdentityStorageProvider(),
         enableDiagnostics = enableDiagnostics,
+        enableAutocaptureRemoteConfig = enableDiagnostics,
     )
 
     private fun mockApplication(crashTrackingEnabled: Boolean): Application {
